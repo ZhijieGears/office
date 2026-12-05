@@ -103,6 +103,10 @@ def read_docx():
            '</w:pict></mc:Fallback></mc:AlternateContent></w:r>')
     cases.append({"note": "a text box, written as a DrawingML shape with a VML fallback, read once", "input": b64(docx(wp(runs=run("Anchor") + box))),
                   "params": {}, **docx_result([para("Anchor"), para("Boxed")])})
+    cyclic = STYLES.replace("</w:styles>", '<w:style w:type="paragraph" w:styleId="A"><w:name w:val="A"/><w:basedOn w:val="B"/></w:style>'
+                                         '<w:style w:type="paragraph" w:styleId="B"><w:name w:val="B"/><w:basedOn w:val="A"/></w:style></w:styles>')
+    cases.append({"note": "styles based on each other in a cycle (the denial of service of docx4j GHSA-gc95-3vw8-vg43)",
+                  "input": b64(docx(wp("Loop", "A"), styles=cyclic)), "params": {}, **docx_result([para("Loop", "A")])})
     cases.append({"note": "a workbook given to readDocx", "input": b64(xlsx([("S", sheet(""), "", "worksheet")])), "params": {}, **invalid("kind")})
     for note, data, problem in bad_files():
         cases.append({"note": note, "input": b64(data), "params": {}, **invalid(problem)})

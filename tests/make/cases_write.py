@@ -94,6 +94,12 @@ def compose_cases(write):
     cases = [{"note": "a part appended after a page break, with its picture (renamed beside the base's of the same name), a style the base lacks, its list, a footnote, a comment and a bookmark",
               "request": {"base": b64(base), "parts": [{"file": b64(part)}]}, "valid": True, "problems": [],
               "file": described(parts_of(base, plus=["/word/media/image1_2.png", "/word/footnotes.xml", "/word/comments.xml"]), merged)}]
+    cyclic = STYLES.replace("</w:styles>", '<w:style w:type="paragraph" w:styleId="A"><w:name w:val="A"/><w:basedOn w:val="B"/></w:style>'
+                                         '<w:style w:type="paragraph" w:styleId="B"><w:name w:val="B"/><w:basedOn w:val="A"/></w:style></w:styles>')
+    plain = docx(wp("Base"))
+    cases.append({"note": "a part whose styles are based on each other in a cycle: both come over once",
+                  "request": {"base": b64(plain), "parts": [{"file": b64(docx(wp("Loop", "A"), styles=cyclic))}]}, "valid": True, "problems": [],
+                  "file": described(parts_of(plain), docx_result([para("Base"), para("\n"), para("Loop", "A")]))})
     letter = docx(wp("Dear customer") + wp("{{terms}}") + wp("Regards"))
     terms = docx(wp("Term 1") + wp("Term 2"))
     cases.append({"note": "parts inserted at marker paragraphs",
