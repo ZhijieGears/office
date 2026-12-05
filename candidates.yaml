@@ -1,0 +1,11 @@
+# The record of launchpad docs/platform/gears.md section 2.3, in the fields of devkit's README (candidates.yaml).
+lang: go
+functions:
+  "docx 内容与结构：段落、标题层级、表格、图片、批注、修订": []
+  "xlsx 读取：多表、合并单元格、公式值与公式文本、样式、大文件流式读": []
+  "pptx 文本、图片、备注提取": []
+  "接受修订（清除隐藏信息在 F2）": []
+  "docx 合并、拆分、插入片段": []
+  "vsdx（Visio）读取": []
+  "Office 文档消毒：剥离宏、外链、内嵌对象": []
+  "Office 文档清除隐藏信息：元数据、修订、批注、隐藏内容": []

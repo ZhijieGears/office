@@ -1,0 +1,20 @@
+name: office
+category: A1
+language: go
+license: Apache-2.0
+contract: contract/openapi.yaml
+operations: {}
+config:
+  type: object
+  additionalProperties: false
+  properties:
+    lazy:
+      type: array
+      items: {type: string}
+      description: Load units loaded on first use instead of at start-up, as path.Match patterns (gearkit's serve --config FILE).
+health: /healthz
+models: []
+data: []
+provided: []
+services: []
+needs: []
