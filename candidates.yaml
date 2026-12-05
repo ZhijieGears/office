@@ -1,11 +1,1467 @@
 # The record of launchpad docs/platform/gears.md section 2.3, in the fields of devkit's README (candidates.yaml).
 lang: go
 functions:
-  "docx 内容与结构：段落、标题层级、表格、图片、批注、修订": []
-  "xlsx 读取：多表、合并单元格、公式值与公式文本、样式、大文件流式读": []
-  "pptx 文本、图片、备注提取": []
-  "接受修订（清除隐藏信息在 F2）": []
-  "docx 合并、拆分、插入片段": []
-  "vsdx（Visio）读取": []
-  "Office 文档消毒：剥离宏、外链、内嵌对象": []
-  "Office 文档清除隐藏信息：元数据、修订、批注、隐藏内容": []
+  docx 内容与结构：段落、标题层级、表格、图片、批注、修订:
+    - part: "docx 读取"
+      status: "进行中"
+      note: "段落（样式、标题层级、列表层级、图片、批注锚点）、表格（合并单元格、嵌套）、页眉页脚、脚注尾注、批注、修订（读出但不并入正文）；读 Strict 与 Transitional 两种命名空间；包的限额与 DTD、路径穿越、压缩炸弹、加密、二进制旧格式都报成文件的问题。比较时各候选读同一批文件，比结构化的结果"
+      refs:
+        - title: "ECMA-376 5th edition（ISO/IEC 29500:2016）Office Open XML"
+          url: "https://ecma-international.org/publications-and-standards/standards/ecma-376/"
+        - title: "ISO/IEC 29500-2 Open Packaging Conventions（部件名 6.2.2、禁止 DTD 8.1.4）"
+        - title: "[MS-OFFCRYPTO] Office Document Cryptography Structure（加密的文档是 OLE 复合文件里的 EncryptedPackage）"
+          url: "https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/"
+      search:
+        standard:
+          - "Open XML SDK"
+        complete:
+          - "Apache POI"
+          - "Open XML SDK"
+        used:
+          - "python-docx"
+          - "mammoth"
+          - "Apache POI"
+        best:
+          go:
+            - "fumiama/go-docx"
+            - "gomutex/godocx"
+          rust:
+            - "docx-rs"
+            - "ooxmlsdk"
+          c_cpp:
+            - "LibreOffice"
+          python:
+            - "python-docx"
+            - "docx2python"
+          java:
+            - "Apache POI"
+            - "docx4j"
+          javascript:
+            - "mammoth"
+            - "officeparser"
+        new:
+          - "ooxmlsdk"
+          - "@p10node/office-engine"
+          - "mmonterroca/docxgo"
+        sources:
+          - "pkg.go.dev"
+          - "crates.io"
+          - "PyPI"
+          - "Maven Central"
+          - "npm"
+          - "NuGet"
+          - "GitHub"
+          - "OSV"
+          - "kb知识库"
+      candidates:
+        - own: true
+          lang: "go"
+          uses:
+            - "archive/zip、encoding/xml（Go 1.27.4 标准库）"
+        - name: "Open XML SDK"
+          project: "https://github.com/dotnet/Open-XML-SDK"
+          version: "3.5.1"
+          lang: "csharp"
+          license: "MIT"
+          fit:
+            extras: "强类型读写 Word、Excel、PowerPoint 的全部部件，校验架构"
+            released: "2026-03-18"
+            commits: 86
+            license_use: "project"
+            deploy: "单独的 .NET 服务，要 .NET 运行时（本机没有装）"
+            vulns: "none"
+        - name: "Apache POI"
+          project: "https://github.com/apache/poi"
+          version: "6.0.0"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "读写全部三种格式，还读旧的二进制格式（doc、xls、ppt）与 vsd"
+            released: "2026-10-22"
+            commits: 828
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "none"
+        - name: "docx4j"
+          project: "https://github.com/plutext/docx4j"
+          version: "11.5.3"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "JAXB 绑定全部 WordprocessingML，转 PDF 与 HTML"
+            released: "2025-05-07"
+            commits: 2066
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "GHSA-gc95-3vw8-vg43（循环的 w:basedOn 栈溢出，11.5.14 修复，Maven Central 上最新只有 11.5.3）"
+          why: "当前版本有未修的漏洞 GHSA-gc95-3vw8-vg43（循环的样式继承让它栈溢出；这正是用例里的一项输入），又要单独起 JVM 服务"
+        - name: "LibreOffice"
+          project: "https://github.com/LibreOffice/core"
+          version: "26.8.3"
+          lang: "c_cpp"
+          license: "MPL-2.0"
+          fit:
+            extras: "全部格式的渲染、转换与编辑"
+            released: "2026-11-09"
+            commits: 10666
+            license_use: "project"
+            deploy: "单独的服务（headless soffice 进程），安装约 500 MB"
+            vulns: "none"
+          why: "一个完整的办公套件：每个文件要起或复用一个 soffice 进程，按秒计；部署成本与这里每个文件毫秒级的读取明显不相称"
+        - name: "Apache Tika"
+          project: "https://github.com/apache/tika"
+          version: "4.2.0"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "none"
+            released: "2026-11-23"
+            commits: 0
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "none"
+          why: "内部用 Apache POI 抽文本，同源的 POI 已经列为候选；只给文本与元数据，没有结构"
+        - name: "ooxmlsdk"
+          project: "https://github.com/KaiserY/ooxmlsdk"
+          version: "0.15.0"
+          lang: "rust"
+          license: "MIT"
+          fit:
+            extras: "从 Open XML SDK 的架构生成的强类型 Rust 绑定，读写三种格式"
+            released: "2026-11-03"
+            commits: 965
+            license_use: "project"
+            deploy: "Rust 原生；进 Go 要 WASM（wazero）或 cgo"
+            vulns: "none"
+        - name: "officeparser"
+          project: "https://github.com/harshankur/officeParser"
+          version: "8.9.0"
+          lang: "javascript"
+          license: "MIT"
+          fit:
+            extras: "也读 PDF、ODT、RTF"
+            released: "2026-11-18"
+            commits: 872
+            license_use: "project"
+            deploy: "单独的 Node.js 服务，要 Node 运行时"
+            vulns: "none"
+          why: "只抽出纯文本与简单的结构，没有标题层级、批注锚点、修订这些核心字段；又要 Node 运行时"
+        - name: "@p10node/office-engine"
+          project: "https://github.com/p10node/office-engine"
+          version: "0.20.0"
+          lang: "javascript"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2026-12-05"
+            commits: 404
+            license_use: "project"
+            deploy: "单独的 Node.js 服务，要 Node 运行时"
+            vulns: "none"
+          why: "0.x 的新项目，API 未定；要 Node 运行时，同类的 JavaScript 实现里功能不如 officeparser 与 mammoth 成熟"
+        - name: "unioffice"
+          project: "https://github.com/unidoc/unioffice"
+          version: "2.15.0"
+          lang: "go"
+          license: "商业许可（要付费的 license key）"
+          fit:
+            extras: "读写三种格式、转 PDF"
+            released: "2026-11-13"
+            commits: 18
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "商业许可，没有 license key 不能用，不能放进项目，也不能当重写的蓝本"
+        - name: "baliance/gooxml"
+          project: "https://github.com/baliance/gooxml"
+          version: "1.39.0"
+          lang: "go"
+          license: "AGPL-3.0"
+          fit:
+            extras: "none"
+            released: "2025-01-03"
+            commits: 18
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "unioffice 的前身，许可 AGPL-3.0 不能放进项目"
+        - name: "python-docx"
+          project: "https://github.com/python-openxml/python-docx"
+          version: "1.2.0"
+          lang: "python"
+          license: "MIT"
+          fit:
+            extras: "也能写文档"
+            released: "2025-06-16"
+            commits: 0
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+        - name: "docx2python"
+          project: "https://github.com/ShayHill/docx2python"
+          version: "3.7.2"
+          lang: "python"
+          license: "MIT"
+          fit:
+            extras: "脚注、批注与图片抽成 Python 结构"
+            released: "2026-10-28"
+            commits: 20
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+        - name: "mammoth"
+          project: "https://github.com/mwilliamson/mammoth.js"
+          version: "1.13.0"
+          lang: "javascript"
+          license: "BSD-2-Clause"
+          fit:
+            extras: "按样式映射转 HTML"
+            released: "2026-09-26"
+            commits: 56
+            license_use: "project"
+            deploy: "单独的 Node.js 服务，要 Node 运行时"
+            vulns: "none"
+        - name: "docx-rs"
+          project: "https://github.com/bokuweb/docx-rs"
+          version: "0.4.22"
+          lang: "rust"
+          license: "MIT"
+          fit:
+            extras: "也能写；有 WASM 包"
+            released: "2026-07-21"
+            commits: 69
+            license_use: "project"
+            deploy: "Rust 原生；进 Go 要 WASM（wazero）或 cgo"
+            vulns: "none"
+        - name: "fumiama/go-docx"
+          project: "https://github.com/fumiama/go-docx"
+          version: "v0.0.0-20250506085032-0c30fd09304b"
+          lang: "go"
+          license: "AGPL-3.0"
+          fit:
+            extras: "none"
+            released: "2025-05-06"
+            commits: 0
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "许可 AGPL-3.0 不能放进项目，近一年没有提交"
+        - name: "gomutex/godocx"
+          project: "https://github.com/gomutex/godocx"
+          version: "0.1.5"
+          lang: "go"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2024-09-01"
+            commits: 0
+            license_use: "project"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+        - name: "mmonterroca/docxgo"
+          project: "https://github.com/mmonterroca/docxgo"
+          version: "v0.0.0-20251101001959-251788cad489"
+          lang: "go"
+          license: "NOASSERTION（仓库没有声明许可）"
+          fit:
+            extras: "none"
+            released: "2025-11-01"
+            commits: 277
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "没有声明许可，不能放进项目"
+        - name: "nguyenthenguyen/docx"
+          project: "https://github.com/nguyenthenguyen/docx"
+          version: "v0.0.0-20230621112118-9c8e795a11db"
+          lang: "go"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2023-06-21"
+            commits: 0
+            license_use: "project"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "只做文本替换，不解析结构；2023 年后没有提交"
+        - name: "sajari/docconv"
+          project: "https://github.com/sajari/docconv"
+          version: "2.0.0-pre.4"
+          lang: "go"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2024-01-18"
+            commits: 0
+            license_use: "project"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "只抽纯文本，没有结构；近一年没有提交"
+        - name: "mattn/docx2md"
+          project: "https://github.com/mattn/docx2md"
+          version: "0.0.13"
+          lang: "go"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2026-03-27"
+            commits: 0
+            license_use: "project"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "转 Markdown，只保留段落、标题与简单表格，没有批注、修订、页眉页脚"
+  xlsx 读取：多表、合并单元格、公式值与公式文本、样式、大文件流式读:
+    - part: "xlsx 读取"
+      status: "进行中"
+      note: "多张表（工作表、图表表、宏表、对话框表与隐藏状态）、合并单元格、公式值与公式文本（共享公式按位置平移、数组公式）、日期按数字格式（1900 与 1904 两种日期系统）、样式、定义名；工作表按流式读，行窗口之后停止解析，窗口之后的合并区域照样找到。比较时各候选读同一批文件"
+      refs:
+        - title: "ECMA-376 5th edition（ISO/IEC 29500:2016）Office Open XML"
+          url: "https://ecma-international.org/publications-and-standards/standards/ecma-376/"
+        - title: "ISO/IEC 29500-2 Open Packaging Conventions（部件名 6.2.2、禁止 DTD 8.1.4）"
+        - title: "ECMA-376 Part 1, 18.17 Formulas 与 18.8.30 numFmt（内置数字格式）"
+      search:
+        standard:
+          - "Open XML SDK"
+        complete:
+          - "Apache POI"
+          - "ClosedXML"
+          - "excelize"
+        used:
+          - "openpyxl"
+          - "SheetJS xlsx"
+          - "calamine"
+          - "excelize"
+        best:
+          go:
+            - "excelize"
+          rust:
+            - "calamine"
+            - "umya-spreadsheet"
+          c_cpp:
+            - "OpenXLSX"
+            - "xlnt"
+          python:
+            - "openpyxl"
+            - "python-calamine"
+          java:
+            - "Apache POI"
+            - "fastexcel-reader"
+            - "excel-streaming-reader"
+          javascript:
+            - "exceljs"
+            - "SheetJS xlsx"
+        new:
+          - "python-calamine"
+          - "umya-spreadsheet"
+          - "ExcelDataReader"
+        sources:
+          - "pkg.go.dev"
+          - "crates.io"
+          - "PyPI"
+          - "Maven Central"
+          - "npm"
+          - "NuGet"
+          - "GitHub"
+          - "OSV"
+          - "kb知识库"
+      candidates:
+        - own: true
+          lang: "go"
+          uses:
+            - "archive/zip、encoding/xml（Go 1.27.4 标准库）"
+        - name: "excelize"
+          project: "https://github.com/qax-os/excelize"
+          version: "2.11.1"
+          lang: "go"
+          license: "BSD-3-Clause"
+          fit:
+            extras: "写工作簿、算公式、图表、数据透视表"
+            released: "2026-11-02"
+            commits: 147
+            license_use: "project"
+            deploy: "进程内，纯 Go 模块（带 xuri/efp、xuri/nfp 与 golang.org/x/net）"
+            vulns: "none"
+        - name: "calamine"
+          project: "https://github.com/tafia/calamine"
+          version: "0.39.0"
+          lang: "rust"
+          license: "MIT"
+          fit:
+            extras: "也读 xls、xlsb、ods"
+            released: "2026-11-29"
+            commits: 157
+            license_use: "project"
+            deploy: "Rust 原生；进 Go 要 WASM（wazero）或 cgo"
+            vulns: "none"
+        - name: "python-calamine"
+          project: "https://github.com/dimastbk/python-calamine"
+          version: "0.10.0"
+          lang: "python"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2026-11-27"
+            commits: 162
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+          why: "calamine 的 Python 绑定，同源的 calamine 已列为候选，原生测 calamine 即可"
+        - name: "openpyxl"
+          project: "https://foss.heptapod.net/openpyxl/openpyxl"
+          version: "3.1.5"
+          lang: "python"
+          license: "MIT"
+          fit:
+            extras: "写工作簿、图表"
+            released: "2024-06-28"
+            commits: 0
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+        - name: "umya-spreadsheet"
+          project: "https://github.com/MathNya/umya-spreadsheet"
+          version: "3.1.1"
+          lang: "rust"
+          license: "MIT"
+          fit:
+            extras: "写工作簿"
+            released: "2026-10-26"
+            commits: 329
+            license_use: "project"
+            deploy: "Rust 原生；进 Go 要 WASM（wazero）或 cgo"
+            vulns: "none"
+        - name: "Apache POI"
+          project: "https://github.com/apache/poi"
+          version: "6.0.0"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "读写全部三种格式，还读旧的二进制格式（doc、xls、ppt）与 vsd"
+            released: "2026-10-22"
+            commits: 828
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "none"
+        - name: "Open XML SDK"
+          project: "https://github.com/dotnet/Open-XML-SDK"
+          version: "3.5.1"
+          lang: "csharp"
+          license: "MIT"
+          fit:
+            extras: "强类型读写 Word、Excel、PowerPoint 的全部部件，校验架构"
+            released: "2026-03-18"
+            commits: 86
+            license_use: "project"
+            deploy: "单独的 .NET 服务，要 .NET 运行时（本机没有装）"
+            vulns: "none"
+        - name: "ClosedXML"
+          project: "https://github.com/ClosedXML/ClosedXML"
+          version: "0.105.1"
+          lang: "csharp"
+          license: "MIT"
+          fit:
+            extras: "写工作簿、公式计算"
+            released: "2026-07-25"
+            commits: 323
+            license_use: "project"
+            deploy: "单独的 .NET 服务，要 .NET 运行时（本机没有装）"
+            vulns: "none"
+        - name: "ExcelDataReader"
+          project: "https://github.com/ExcelDataReader/ExcelDataReader"
+          version: "4.0.0-beta2"
+          lang: "csharp"
+          license: "MIT"
+          fit:
+            extras: "也读 xls 与 CSV"
+            released: "2026-11-27"
+            commits: 159
+            license_use: "project"
+            deploy: "单独的 .NET 服务，要 .NET 运行时（本机没有装）"
+            vulns: "none"
+        - name: "fastexcel-reader"
+          project: "https://github.com/dhatim/fastexcel"
+          version: "0.20.3"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "流式写"
+            released: "2026-11-22"
+            commits: 112
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "none"
+        - name: "excel-streaming-reader"
+          project: "https://github.com/pjfanning/excel-streaming-reader"
+          version: "6.0.0"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "none"
+            released: "2026-10-25"
+            commits: 61
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "none"
+          why: "在 Apache POI 之上做流式读，同源的 POI 已经列为候选"
+        - name: "easyexcel"
+          project: "https://github.com/alibaba/easyexcel"
+          version: "4.0.3"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "none"
+            released: "2024-09-11"
+            commits: 0
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "none"
+          why: "仓库已归档，README 的维护公告说进入维护模式、不再新增功能；近一年没有提交；内部基于同源的 Apache POI"
+        - name: "SheetJS xlsx"
+          project: "https://github.com/SheetJS/sheetjs"
+          version: "0.18.5"
+          lang: "javascript"
+          license: "Apache-2.0"
+          fit:
+            extras: "none"
+            released: "2022-03-24"
+            commits: 0
+            license_use: "project"
+            deploy: "单独的 Node.js 服务，要 Node 运行时"
+            vulns: "GHSA-4r6h-8v6p-xvw6（原型污染）、GHSA-5pgg-2g8v-p4x9（ReDoS），npm 上的 0.18.5 都没修"
+          why: "npm 上的版本有两个未修的漏洞（新版本只发在 SheetJS 自己的 CDN），又要 Node 运行时"
+        - name: "exceljs"
+          project: "https://github.com/exceljs/exceljs"
+          version: "4.4.0"
+          lang: "javascript"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2023-10-19"
+            commits: 0
+            license_use: "project"
+            deploy: "单独的 Node.js 服务，要 Node 运行时"
+            vulns: "none"
+          why: "2023 年后没有发布、近一年没有提交；要 Node 运行时"
+        - name: "OpenXLSX"
+          project: "https://github.com/troldal/OpenXLSX"
+          version: "0.5.1"
+          lang: "c_cpp"
+          license: "BSD-3-Clause"
+          fit:
+            extras: "none"
+            released: "2026-06-15"
+            commits: 51
+            license_use: "project"
+            deploy: "C++ 库；进 Go 要 cgo 或 WASM"
+            vulns: "none"
+        - name: "xlnt"
+          project: "https://github.com/tfussell/xlnt"
+          version: "1.5.0"
+          lang: "c_cpp"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2020-03-21"
+            commits: 0
+            license_use: "project"
+            deploy: "C++ 库；进 Go 要 cgo 或 WASM"
+            vulns: "none"
+          why: "2020 年后没有发布、近一年没有提交"
+        - name: "tealeg/xlsx"
+          project: "https://github.com/tealeg/xlsx"
+          version: "3.3.13"
+          lang: "go"
+          license: "BSD-3-Clause"
+          fit:
+            extras: "none"
+            released: "2025-04-18"
+            commits: 0
+            license_use: "project"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "仓库已归档，近一年没有提交"
+        - name: "thedatashed/xlsxreader"
+          project: "https://github.com/thedatashed/xlsxreader"
+          version: "1.2.8"
+          lang: "go"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2024-06-02"
+            commits: 0
+            license_use: "project"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "近一年没有提交；README 只写读数据（单元格的值），不提公式文本、合并单元格与样式"
+        - name: "unioffice"
+          project: "https://github.com/unidoc/unioffice"
+          version: "2.15.0"
+          lang: "go"
+          license: "商业许可（要付费的 license key）"
+          fit:
+            extras: "读写三种格式、转 PDF"
+            released: "2026-11-13"
+            commits: 18
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "商业许可，没有 license key 不能用，不能放进项目，也不能当重写的蓝本"
+        - name: "baliance/gooxml"
+          project: "https://github.com/baliance/gooxml"
+          version: "1.39.0"
+          lang: "go"
+          license: "AGPL-3.0"
+          fit:
+            extras: "none"
+            released: "2025-01-03"
+            commits: 18
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "unioffice 的前身，许可 AGPL-3.0 不能放进项目"
+  pptx 文本、图片、备注提取:
+    - part: "pptx 读取"
+      status: "进行中"
+      note: "按放映顺序读幻灯片（隐藏的标出）、版式名、标题、形状的文字段落与层级、组合与表格、图片、演讲者备注；比较时各候选读同一批文件"
+      refs:
+        - title: "ECMA-376 5th edition（ISO/IEC 29500:2016）Office Open XML"
+          url: "https://ecma-international.org/publications-and-standards/standards/ecma-376/"
+        - title: "ISO/IEC 29500-2 Open Packaging Conventions（部件名 6.2.2、禁止 DTD 8.1.4）"
+        - title: "[MS-OFFCRYPTO] Office Document Cryptography Structure（加密的文档是 OLE 复合文件里的 EncryptedPackage）"
+          url: "https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/"
+      search:
+        standard:
+          - "Open XML SDK"
+        complete:
+          - "Apache POI"
+          - "Open XML SDK"
+        used:
+          - "python-pptx"
+          - "Apache POI"
+        best:
+          go:
+            - "ktye/pptx"
+          rust:
+            - "ooxmlsdk"
+          c_cpp:
+            - "LibreOffice"
+          python:
+            - "python-pptx"
+          java:
+            - "Apache POI"
+          javascript:
+            - "officeparser"
+        new:
+          - "ooxmlsdk"
+          - "@p10node/office-engine"
+        sources:
+          - "pkg.go.dev"
+          - "crates.io"
+          - "PyPI"
+          - "Maven Central"
+          - "npm"
+          - "NuGet"
+          - "GitHub"
+          - "OSV"
+          - "kb知识库"
+      candidates:
+        - own: true
+          lang: "go"
+          uses:
+            - "archive/zip、encoding/xml（Go 1.27.4 标准库）"
+        - name: "python-pptx"
+          project: "https://github.com/scanny/python-pptx"
+          version: "1.0.2"
+          lang: "python"
+          license: "MIT"
+          fit:
+            extras: "也能写演示文稿"
+            released: "2024-08-07"
+            commits: 0
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+        - name: "Apache POI"
+          project: "https://github.com/apache/poi"
+          version: "6.0.0"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "读写全部三种格式，还读旧的二进制格式（doc、xls、ppt）与 vsd"
+            released: "2026-10-22"
+            commits: 828
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "none"
+        - name: "Open XML SDK"
+          project: "https://github.com/dotnet/Open-XML-SDK"
+          version: "3.5.1"
+          lang: "csharp"
+          license: "MIT"
+          fit:
+            extras: "强类型读写 Word、Excel、PowerPoint 的全部部件，校验架构"
+            released: "2026-03-18"
+            commits: 86
+            license_use: "project"
+            deploy: "单独的 .NET 服务，要 .NET 运行时（本机没有装）"
+            vulns: "none"
+        - name: "ooxmlsdk"
+          project: "https://github.com/KaiserY/ooxmlsdk"
+          version: "0.15.0"
+          lang: "rust"
+          license: "MIT"
+          fit:
+            extras: "从 Open XML SDK 的架构生成的强类型 Rust 绑定，读写三种格式"
+            released: "2026-11-03"
+            commits: 965
+            license_use: "project"
+            deploy: "Rust 原生；进 Go 要 WASM（wazero）或 cgo"
+            vulns: "none"
+        - name: "LibreOffice"
+          project: "https://github.com/LibreOffice/core"
+          version: "26.8.3"
+          lang: "c_cpp"
+          license: "MPL-2.0"
+          fit:
+            extras: "全部格式的渲染、转换与编辑"
+            released: "2026-11-09"
+            commits: 10666
+            license_use: "project"
+            deploy: "单独的服务（headless soffice 进程），安装约 500 MB"
+            vulns: "none"
+          why: "一个完整的办公套件：每个文件要起或复用一个 soffice 进程，按秒计；部署成本与这里每个文件毫秒级的读取明显不相称"
+        - name: "officeparser"
+          project: "https://github.com/harshankur/officeParser"
+          version: "8.9.0"
+          lang: "javascript"
+          license: "MIT"
+          fit:
+            extras: "也读 PDF、ODT、RTF"
+            released: "2026-11-18"
+            commits: 872
+            license_use: "project"
+            deploy: "单独的 Node.js 服务，要 Node 运行时"
+            vulns: "none"
+          why: "只抽出纯文本与简单的结构，没有标题层级、批注锚点、修订这些核心字段；又要 Node 运行时"
+        - name: "@p10node/office-engine"
+          project: "https://github.com/p10node/office-engine"
+          version: "0.20.0"
+          lang: "javascript"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2026-12-05"
+            commits: 404
+            license_use: "project"
+            deploy: "单独的 Node.js 服务，要 Node 运行时"
+            vulns: "none"
+          why: "0.x 的新项目，API 未定；要 Node 运行时，同类的 JavaScript 实现里功能不如 officeparser 与 mammoth 成熟"
+        - name: "unioffice"
+          project: "https://github.com/unidoc/unioffice"
+          version: "2.15.0"
+          lang: "go"
+          license: "商业许可（要付费的 license key）"
+          fit:
+            extras: "读写三种格式、转 PDF"
+            released: "2026-11-13"
+            commits: 18
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "商业许可，没有 license key 不能用，不能放进项目，也不能当重写的蓝本"
+        - name: "ktye/pptx"
+          project: "https://github.com/ktye/pptx"
+          version: "v0.0.0-20250326170941-2a6bc4329df6"
+          lang: "go"
+          license: "NOASSERTION（仓库没有声明许可）"
+          fit:
+            extras: "none"
+            released: "2025-03-26"
+            commits: 0
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "只生成与追加幻灯片，不读（仓库描述）；没有声明许可；近一年没有提交"
+        - name: "pptx2json"
+          project: "https://www.npmjs.com/package/pptx2json"
+          version: "0.0.10"
+          lang: "javascript"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2024-07-07"
+            commits: 0
+            license_use: "project"
+            deploy: "单独的 Node.js 服务，要 Node 运行时"
+            vulns: "none"
+          why: "近一年没有发布，0.0.x"
+  "接受修订（清除隐藏信息在 F2）":
+    - part: "接受修订"
+      status: "进行中"
+      note: "接受 Word 的全部修订：插入、删除、移动、格式与段落属性的修改、删除的段落标记（并段）、表格行与单元格的插入删除；正文、页眉页脚、脚注尾注与批注都处理，返回接受后的文件与接受的条数。比较时各候选接受同一批文件，读回比较"
+      refs:
+        - title: "ECMA-376 5th edition（ISO/IEC 29500:2016）Office Open XML"
+          url: "https://ecma-international.org/publications-and-standards/standards/ecma-376/"
+        - title: "ECMA-376 Part 1, 17.13.5 Revisions"
+        - title: "Open-Xml-PowerTools RevisionAccepter（Microsoft，已归档）"
+          url: "https://github.com/OfficeDev/Open-Xml-PowerTools"
+      search:
+        standard:
+          - "Open-Xml-PowerTools"
+        complete:
+          - "Clippit"
+          - "LibreOffice"
+        used:
+          - "LibreOffice"
+          - "docx4j"
+        best:
+          go: "none"
+          rust: "none"
+          c_cpp:
+            - "LibreOffice"
+          python:
+            - "docx-revisions"
+            - "python-redlines"
+          java:
+            - "docx4j"
+          javascript: "none"
+        new:
+          - "docx-revisions"
+          - "python-redlines"
+        sources:
+          - "pkg.go.dev"
+          - "crates.io"
+          - "PyPI"
+          - "Maven Central"
+          - "npm"
+          - "NuGet"
+          - "GitHub"
+          - "OSV"
+          - "kb知识库"
+      candidates:
+        - own: true
+          lang: "go"
+          uses:
+            - "archive/zip、encoding/xml（Go 1.27.4 标准库）"
+        - name: "Clippit"
+          project: "https://github.com/sergey-tihon/Clippit"
+          version: "3.10.5"
+          lang: "csharp"
+          license: "MIT"
+          fit:
+            extras: "比较文档、合并、转 HTML"
+            released: "2026-11-30"
+            commits: 348
+            license_use: "project"
+            deploy: "单独的 .NET 服务，要 .NET 运行时（本机没有装）"
+            vulns: "none"
+        - name: "Open-Xml-PowerTools"
+          project: "https://github.com/OfficeDev/Open-Xml-PowerTools"
+          version: "4.5.3.2"
+          lang: "csharp"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2017-08-07"
+            commits: 0
+            license_use: "project"
+            deploy: "单独的 .NET 服务，要 .NET 运行时（本机没有装）"
+            vulns: "none"
+          why: "NuGet 上最后一版 2017 年，仓库 2019 年起归档，后续在 Clippit 里维护，同源的 Clippit 已列为候选"
+        - name: "LibreOffice"
+          project: "https://github.com/LibreOffice/core"
+          version: "26.8.3"
+          lang: "c_cpp"
+          license: "MPL-2.0"
+          fit:
+            extras: "全部格式的渲染、转换与编辑"
+            released: "2026-11-09"
+            commits: 10666
+            license_use: "project"
+            deploy: "单独的服务（headless soffice 进程），安装约 500 MB"
+            vulns: "none"
+          why: "一个完整的办公套件：每个文件要起或复用一个 soffice 进程，按秒计；部署成本与这里每个文件毫秒级的读取明显不相称"
+        - name: "docx4j"
+          project: "https://github.com/plutext/docx4j"
+          version: "11.5.3"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "JAXB 绑定全部 WordprocessingML，转 PDF 与 HTML"
+            released: "2025-05-07"
+            commits: 2066
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "GHSA-gc95-3vw8-vg43（循环的 w:basedOn 栈溢出，11.5.14 修复，Maven Central 上最新只有 11.5.3）"
+          why: "当前版本有未修的漏洞 GHSA-gc95-3vw8-vg43（循环的样式继承让它栈溢出；这正是用例里的一项输入），又要单独起 JVM 服务"
+        - name: "docx-revisions"
+          project: "https://pypi.org/project/docx-revisions/"
+          version: "0.1.5"
+          lang: "python"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2026-04-14"
+            commits: 0
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+        - name: "python-redlines"
+          project: "https://github.com/JSv4/Python-Redlines"
+          version: "3.1.1"
+          lang: "python"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2026-12-05"
+            commits: 62
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时，内部带 .NET 编译的可执行文件"
+            vulns: "none"
+          why: "做的是比较两份文档生成修订，不是接受修订；接受的部分调的是 Open-Xml-PowerTools 编译出的程序"
+  docx 合并、拆分、插入片段:
+    - part: "docx 合并与插入片段"
+      status: "进行中"
+      note: "把几份文档接在底稿后面（分页、分节或直接接）或插到标记段落的位置：关系与部件改名搬过来，样式按继承链补上已有的保留，列表编号、脚注尾注、批注、书签与图形 ID 重新编号；比较时各候选合并同一批文件，读回比较"
+      refs:
+        - title: "ECMA-376 5th edition（ISO/IEC 29500:2016）Office Open XML"
+          url: "https://ecma-international.org/publications-and-standards/standards/ecma-376/"
+        - title: "ECMA-376 Part 1, 17.7.4 Style Definitions 与 17.9 Numbering"
+      search:
+        standard: "none"
+        complete:
+          - "docx4j"
+          - "Clippit"
+        used:
+          - "docxcompose"
+          - "docx4j"
+        best:
+          go: "none"
+          rust: "none"
+          c_cpp:
+            - "LibreOffice"
+          python:
+            - "docxcompose"
+          java:
+            - "docx4j"
+          javascript:
+            - "docx-merger"
+        new: "none"
+        sources:
+          - "pkg.go.dev"
+          - "crates.io"
+          - "PyPI"
+          - "Maven Central"
+          - "npm"
+          - "NuGet"
+          - "GitHub"
+          - "OSV"
+          - "kb知识库"
+      candidates:
+        - own: true
+          lang: "go"
+          uses:
+            - "archive/zip、encoding/xml（Go 1.27.4 标准库）"
+        - name: "docxcompose"
+          project: "https://github.com/4teamwork/docxcompose"
+          version: "2.2.0"
+          lang: "python"
+          license: "MIT"
+          fit:
+            extras: "合并时改写文档属性字段"
+            released: "2026-06-02"
+            commits: 70
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时（带 python-docx 与 lxml）"
+            vulns: "none"
+        - name: "Clippit"
+          project: "https://github.com/sergey-tihon/Clippit"
+          version: "3.10.5"
+          lang: "csharp"
+          license: "MIT"
+          fit:
+            extras: "DocumentBuilder 按段落范围组合"
+            released: "2026-11-30"
+            commits: 348
+            license_use: "project"
+            deploy: "单独的 .NET 服务，要 .NET 运行时（本机没有装）"
+            vulns: "none"
+        - name: "docx4j"
+          project: "https://github.com/plutext/docx4j"
+          version: "11.5.3"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "JAXB 绑定全部 WordprocessingML，转 PDF 与 HTML"
+            released: "2025-05-07"
+            commits: 2066
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "GHSA-gc95-3vw8-vg43（循环的 w:basedOn 栈溢出，11.5.14 修复，Maven Central 上最新只有 11.5.3）"
+          why: "当前版本有未修的漏洞 GHSA-gc95-3vw8-vg43（循环的样式继承让它栈溢出；这正是用例里的一项输入），又要单独起 JVM 服务"
+        - name: "LibreOffice"
+          project: "https://github.com/LibreOffice/core"
+          version: "26.8.3"
+          lang: "c_cpp"
+          license: "MPL-2.0"
+          fit:
+            extras: "全部格式的渲染、转换与编辑"
+            released: "2026-11-09"
+            commits: 10666
+            license_use: "project"
+            deploy: "单独的服务（headless soffice 进程），安装约 500 MB"
+            vulns: "none"
+          why: "一个完整的办公套件：每个文件要起或复用一个 soffice 进程，按秒计；部署成本与这里每个文件毫秒级的读取明显不相称"
+        - name: "docx-merger"
+          project: "https://www.npmjs.com/package/docx-merger"
+          version: "1.2.2"
+          lang: "javascript"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2019-01-26"
+            commits: 0
+            license_use: "project"
+            deploy: "单独的 Node.js 服务，要 Node 运行时"
+            vulns: "none"
+          why: "2019 年后没有发布"
+        - name: "lukasjarosch/go-docx"
+          project: "https://github.com/lukasjarosch/go-docx"
+          version: "0.5.0"
+          lang: "go"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2024-07-31"
+            commits: 0
+            license_use: "project"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "只做占位符替换，不合并文档；近一年没有提交"
+        - name: "unioffice"
+          project: "https://github.com/unidoc/unioffice"
+          version: "2.15.0"
+          lang: "go"
+          license: "商业许可（要付费的 license key）"
+          fit:
+            extras: "读写三种格式、转 PDF"
+            released: "2026-11-13"
+            commits: 18
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "商业许可，没有 license key 不能用，不能放进项目，也不能当重写的蓝本"
+    - part: "docx 拆分"
+      status: "进行中"
+      note: "按某一级及以上的标题、手动分页符或分节把一份文档拆成几份，每份只留它用到的图片、脚注、批注与关系，最后一份保留原来的节属性；比较时各候选拆同一批文件，读回比较"
+      refs:
+        - title: "ECMA-376 5th edition（ISO/IEC 29500:2016）Office Open XML"
+          url: "https://ecma-international.org/publications-and-standards/standards/ecma-376/"
+      search:
+        standard: "none"
+        complete:
+          - "Clippit"
+          - "docx4j"
+        used:
+          - "docx4j"
+        best:
+          go: "none"
+          rust: "none"
+          c_cpp:
+            - "LibreOffice"
+          python: "none"
+          java:
+            - "docx4j"
+          javascript: "none"
+        new: "none"
+        sources:
+          - "pkg.go.dev"
+          - "crates.io"
+          - "PyPI"
+          - "Maven Central"
+          - "npm"
+          - "NuGet"
+          - "GitHub"
+          - "OSV"
+          - "kb知识库"
+      candidates:
+        - own: true
+          lang: "go"
+          uses:
+            - "archive/zip、encoding/xml（Go 1.27.4 标准库）"
+        - name: "Clippit"
+          project: "https://github.com/sergey-tihon/Clippit"
+          version: "3.10.5"
+          lang: "csharp"
+          license: "MIT"
+          fit:
+            extras: "按段落范围抽出任意片段"
+            released: "2026-11-30"
+            commits: 348
+            license_use: "project"
+            deploy: "单独的 .NET 服务，要 .NET 运行时（本机没有装）"
+            vulns: "none"
+        - name: "docx4j"
+          project: "https://github.com/plutext/docx4j"
+          version: "11.5.3"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "JAXB 绑定全部 WordprocessingML，转 PDF 与 HTML"
+            released: "2025-05-07"
+            commits: 2066
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "GHSA-gc95-3vw8-vg43（循环的 w:basedOn 栈溢出，11.5.14 修复，Maven Central 上最新只有 11.5.3）"
+          why: "当前版本有未修的漏洞 GHSA-gc95-3vw8-vg43（循环的样式继承让它栈溢出；这正是用例里的一项输入），又要单独起 JVM 服务"
+        - name: "LibreOffice"
+          project: "https://github.com/LibreOffice/core"
+          version: "26.8.3"
+          lang: "c_cpp"
+          license: "MPL-2.0"
+          fit:
+            extras: "全部格式的渲染、转换与编辑"
+            released: "2026-11-09"
+            commits: 10666
+            license_use: "project"
+            deploy: "单独的服务（headless soffice 进程），安装约 500 MB"
+            vulns: "none"
+          why: "一个完整的办公套件：每个文件要起或复用一个 soffice 进程，按秒计；部署成本与这里每个文件毫秒级的读取明显不相称"
+        - name: "unioffice"
+          project: "https://github.com/unidoc/unioffice"
+          version: "2.15.0"
+          lang: "go"
+          license: "商业许可（要付费的 license key）"
+          fit:
+            extras: "读写三种格式、转 PDF"
+            released: "2026-11-13"
+            commits: 18
+            license_use: "none"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+          why: "商业许可，没有 license key 不能用，不能放进项目，也不能当重写的蓝本"
+  "vsdx（Visio）读取":
+    - part: "vsdx 读取"
+      status: "进行中"
+      note: "页面（背景页标出）、形状的文字与形状数据（从主控形状继承、行被删除）、组合的父子关系、连接线连到哪两个形状；比较时各候选读同一批文件"
+      refs:
+        - title: "[MS-VSDX] Visio Graphics Service VSDX File Format"
+          url: "https://learn.microsoft.com/en-us/openspecs/sharepoint_protocols/ms-vsdx/"
+        - title: "ISO/IEC 29500-2 Open Packaging Conventions（部件名 6.2.2、禁止 DTD 8.1.4）"
+      search:
+        standard: "none"
+        complete:
+          - "Apache POI"
+          - "vsdx"
+        used:
+          - "vsdx"
+          - "LibreOffice"
+        best:
+          go:
+            - "wijnberg-net/vsdx-go"
+          rust: "none"
+          c_cpp:
+            - "libvisio"
+          python:
+            - "vsdx"
+          java:
+            - "Apache POI"
+          javascript: "none"
+        new:
+          - "wijnberg-net/vsdx-go"
+        sources:
+          - "pkg.go.dev"
+          - "crates.io"
+          - "PyPI"
+          - "Maven Central"
+          - "npm"
+          - "NuGet"
+          - "GitHub"
+          - "OSV"
+          - "kb知识库"
+      candidates:
+        - own: true
+          lang: "go"
+          uses:
+            - "archive/zip、encoding/xml（Go 1.27.4 标准库）"
+        - name: "wijnberg-net/vsdx-go"
+          project: "https://github.com/wijnberg-net/vsdx-go"
+          version: "1.2.0"
+          lang: "go"
+          license: "BSD-3-Clause"
+          fit:
+            extras: "也能写形状"
+            released: "2026-06-26"
+            commits: 9
+            license_use: "project"
+            deploy: "进程内，纯 Go 模块"
+            vulns: "none"
+        - name: "vsdx"
+          project: "https://github.com/dave-howard/vsdx"
+          version: "0.6.1"
+          lang: "python"
+          license: "BSD-3-Clause"
+          fit:
+            extras: "按模板改写形状文字"
+            released: "2026-01-04"
+            commits: 17
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+        - name: "Apache POI"
+          project: "https://github.com/apache/poi"
+          version: "6.0.0"
+          lang: "java"
+          license: "Apache-2.0"
+          fit:
+            extras: "也读旧的 vsd"
+            released: "2026-10-22"
+            commits: 828
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "none"
+        - name: "libvisio"
+          project: "https://github.com/LibreOffice/libvisio"
+          version: "0.1.12"
+          lang: "c_cpp"
+          license: "MPL-2.0"
+          fit:
+            extras: "none"
+            released: "2026-11-15"
+            commits: 0
+            license_use: "project"
+            deploy: "C++ 库，带 librevenge 与 libxml2；进 Go 要 cgo 或 WASM"
+            vulns: "none"
+          why: "为把图形转成 ODG 绘图而做，输出绘图指令，不给形状数据与连接关系"
+        - name: "LibreOffice"
+          project: "https://github.com/LibreOffice/core"
+          version: "26.8.3"
+          lang: "c_cpp"
+          license: "MPL-2.0"
+          fit:
+            extras: "全部格式的渲染、转换与编辑"
+            released: "2026-11-09"
+            commits: 10666
+            license_use: "project"
+            deploy: "单独的服务（headless soffice 进程），安装约 500 MB"
+            vulns: "none"
+          why: "一个完整的办公套件：每个文件要起或复用一个 soffice 进程，按秒计；部署成本与这里每个文件毫秒级的读取明显不相称"
+  Office 文档消毒：剥离宏、外链、内嵌对象:
+    - part: "消毒"
+      status: "进行中"
+      note: "去掉宏（VBA 工程与它的数据、Excel 4.0 宏表与自动运行的名字、功能区定制与按键、附加的模板、DDE 字段）、外部引用（外链的工作簿与用到它的公式和名字、数据连接、外链的图片与视频、OLE 链接），内嵌对象（OLE、ActiveX 控件），可选去掉超链接；宏格式改成普通格式，返回去掉了什么。比较时各候选消毒同一批文件，读回比较"
+      refs:
+        - title: "ECMA-376 5th edition（ISO/IEC 29500:2016）Office Open XML"
+          url: "https://ecma-international.org/publications-and-standards/standards/ecma-376/"
+        - title: "ISO/IEC 29500-2 Open Packaging Conventions（部件名 6.2.2、禁止 DTD 8.1.4）"
+        - title: "[MS-OVBA] Office VBA File Format Structure"
+          url: "https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/"
+      search:
+        standard: "none"
+        complete:
+          - "Dangerzone"
+          - "DocBleach"
+        used:
+          - "oletools"
+          - "Dangerzone"
+        best:
+          go: "none"
+          rust:
+            - "strypt"
+          c_cpp: "none"
+          python:
+            - "oletools"
+            - "mat2"
+          java:
+            - "DocBleach"
+          javascript: "none"
+        new:
+          - "strypt"
+        sources:
+          - "pkg.go.dev"
+          - "crates.io"
+          - "PyPI"
+          - "Maven Central"
+          - "npm"
+          - "NuGet"
+          - "GitHub"
+          - "OSV"
+          - "kb知识库"
+      candidates:
+        - own: true
+          lang: "go"
+          uses:
+            - "archive/zip、encoding/xml（Go 1.27.4 标准库）"
+        - name: "DocBleach"
+          project: "https://github.com/docbleach/DocBleach"
+          version: "0.0.9"
+          lang: "java"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2017-11-06"
+            commits: 0
+            license_use: "project"
+            deploy: "单独的 JVM 服务，要 Java 运行时与几十 MB 的 jar"
+            vulns: "none"
+          why: "仓库已归档、多年没有发布；要单独起 JVM 服务"
+        - name: "Dangerzone"
+          project: "https://github.com/freedomofpress/dangerzone"
+          version: "0.11.1"
+          lang: "python"
+          license: "AGPL-3.0"
+          fit:
+            extras: "none"
+            released: "2026-10-22"
+            commits: 267
+            license_use: "none"
+            deploy: "桌面程序，在容器里用 LibreOffice 把文档转成像素再转回 PDF"
+            vulns: "none"
+          why: "输出的是 PDF 不是 Office 文件，每页按秒计；许可 AGPL-3.0 不能放进项目"
+        - name: "oletools"
+          project: "https://github.com/decalage2/oletools"
+          version: "0.60.2"
+          lang: "python"
+          license: "BSD-2-Clause"
+          fit:
+            extras: "none"
+            released: "2024-07-02"
+            commits: 1
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+          why: "只检测与抽出宏、DDE 与外链（olevba、msodde、oleobj），不改写文件，不能消毒"
+        - name: "mat2"
+          project: "https://0xacab.org/jvoisin/mat2"
+          version: "0.15.0"
+          lang: "python"
+          license: "LGPL-3.0"
+          fit:
+            extras: "none"
+            released: "2026-08-04"
+            commits: 0
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+          why: "做的是清除元数据，不去宏与外链（它的文档）；本 Gear 的清除隐藏信息部分把它列为候选"
+        - name: "strypt"
+          project: "https://github.com/FadeHack/strypt"
+          version: "0.3.0"
+          lang: "rust"
+          license: "MIT"
+          fit:
+            extras: "也处理 PDF 与图片"
+            released: "2026-10-22"
+            commits: 194
+            license_use: "project"
+            deploy: "Rust 原生；进 Go 要 WASM（wazero）或 cgo"
+            vulns: "none"
+        - name: "LibreOffice"
+          project: "https://github.com/LibreOffice/core"
+          version: "26.8.3"
+          lang: "c_cpp"
+          license: "MPL-2.0"
+          fit:
+            extras: "全部格式的渲染、转换与编辑"
+            released: "2026-11-09"
+            commits: 10666
+            license_use: "project"
+            deploy: "单独的服务（headless soffice 进程），安装约 500 MB"
+            vulns: "none"
+          why: "一个完整的办公套件：每个文件要起或复用一个 soffice 进程，按秒计；部署成本与这里每个文件毫秒级的读取明显不相称"
+  Office 文档清除隐藏信息：元数据、修订、批注、隐藏内容:
+    - part: "清除隐藏信息"
+      status: "进行中"
+      note: "清除文档属性（作者、公司、模板、编辑时长等，保留创建与修改日期）与自定义属性、接受修订、删除批注与批注人、删除隐藏的文字、表、行列与幻灯片、删除演讲者备注、删除 Word 的编辑会话 ID 并打开保存时删除个人信息；返回删除了什么。比较时各候选处理同一批文件，读回比较"
+      refs:
+        - title: "ECMA-376 5th edition（ISO/IEC 29500:2016）Office Open XML"
+          url: "https://ecma-international.org/publications-and-standards/standards/ecma-376/"
+        - title: "ISO/IEC 29500-2 Open Packaging Conventions（部件名 6.2.2、禁止 DTD 8.1.4）"
+        - title: "ECMA-376 Part 1, 17.15.1 Document Settings（removePersonalInformation、rsids）"
+        - title: "ECMA-376 Part 2, 11 Core Properties"
+      search:
+        standard: "none"
+        complete:
+          - "mat2"
+          - "LibreOffice"
+        used:
+          - "mat2"
+        best:
+          go: "none"
+          rust:
+            - "strypt"
+          c_cpp:
+            - "LibreOffice"
+          python:
+            - "mat2"
+            - "dmeta"
+          java: "none"
+          javascript: "none"
+        new:
+          - "dmeta"
+          - "strypt"
+        sources:
+          - "pkg.go.dev"
+          - "crates.io"
+          - "PyPI"
+          - "Maven Central"
+          - "npm"
+          - "NuGet"
+          - "GitHub"
+          - "OSV"
+          - "kb知识库"
+      candidates:
+        - own: true
+          lang: "go"
+          uses:
+            - "archive/zip、encoding/xml（Go 1.27.4 标准库）"
+        - name: "mat2"
+          project: "https://0xacab.org/jvoisin/mat2"
+          version: "0.15.0"
+          lang: "python"
+          license: "LGPL-3.0"
+          fit:
+            extras: "也处理图片、PDF、音视频的元数据"
+            released: "2026-08-04"
+            commits: 0
+            license_use: "blueprint"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时（带 GObject 与 Poppler 等系统库）"
+            vulns: "none"
+        - name: "dmeta"
+          project: "https://github.com/openscilab/dmeta"
+          version: "0.5"
+          lang: "python"
+          license: "MIT"
+          fit:
+            extras: "none"
+            released: "2026-05-27"
+            commits: 10
+            license_use: "project"
+            deploy: "子进程或单独的 Python 服务，要 CPython 3 运行时"
+            vulns: "none"
+          why: "只清 docProps 的核心与扩展属性，不碰修订、批注、隐藏内容与备注"
+        - name: "strypt"
+          project: "https://github.com/FadeHack/strypt"
+          version: "0.3.0"
+          lang: "rust"
+          license: "MIT"
+          fit:
+            extras: "也处理 PDF 与图片"
+            released: "2026-10-22"
+            commits: 194
+            license_use: "project"
+            deploy: "Rust 原生；进 Go 要 WASM（wazero）或 cgo"
+            vulns: "none"
+        - name: "LibreOffice"
+          project: "https://github.com/LibreOffice/core"
+          version: "26.8.3"
+          lang: "c_cpp"
+          license: "MPL-2.0"
+          fit:
+            extras: "全部格式的渲染、转换与编辑"
+            released: "2026-11-09"
+            commits: 10666
+            license_use: "project"
+            deploy: "单独的服务（headless soffice 进程），安装约 500 MB"
+            vulns: "none"
+          why: "一个完整的办公套件：每个文件要起或复用一个 soffice 进程，按秒计；部署成本与这里每个文件毫秒级的读取明显不相称"

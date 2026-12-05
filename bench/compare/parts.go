@@ -8,6 +8,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/ZhijieGears/office/bench/excelize"
+	"github.com/ZhijieGears/office/bench/own"
 )
 
 const Own = "自己写"
@@ -27,7 +30,25 @@ type Part struct {
 	Candidates []Candidate
 }
 
-var Parts []Part
+var (
+	batchInput   = []string{"input", "note"}
+	requestInput = []string{"request", "note"}
+)
+
+var Parts = []Part{
+	{Name: "docx 读取", File: "read-docx.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.ReadDocx}}},
+	{Name: "xlsx 读取", File: "read-xlsx.json", Input: batchInput, Candidates: []Candidate{
+		{Name: Own, Footprint: "own", Run: own.ReadXlsx},
+		{Name: "excelize", Footprint: "excelize", Run: excelize.ReadXlsx, Same: true},
+	}},
+	{Name: "pptx 读取", File: "read-pptx.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.ReadPptx}}},
+	{Name: "接受修订", File: "accept-revisions.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.Accept}}},
+	{Name: "docx 合并与插入片段", File: "compose-docx.json", Input: requestInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.Compose}}},
+	{Name: "docx 拆分", File: "split-docx.json", Input: requestInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.Split}}},
+	{Name: "vsdx 读取", File: "read-vsdx.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.ReadVsdx}}},
+	{Name: "消毒", File: "sanitize.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.Sanitize}}},
+	{Name: "清除隐藏信息", File: "remove-hidden.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.RemoveHidden}}},
+}
 
 func Find(names []string) ([]Part, error) {
 	if len(names) == 0 {
