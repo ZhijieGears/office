@@ -240,7 +240,7 @@ def hidden_cases(write):
                        "dcterms:created": '2026-01-01T00:00:00Z', "dcterms:modified": '2026-01-02T00:00:00Z'})
     core = core.replace("<dcterms:created>", '<dcterms:created xsi:type="dcterms:W3CDTF">').replace("<dcterms:modified>", '<dcterms:modified xsi:type="dcterms:W3CDTF">')
     app = (DECL + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Template>Normal.dotm</Template>'
-           '<TotalTime>42</TotalTime><Application>Microsoft Office Word</Application><Company>ACME</Company></Properties>')
+           '<TotalTime>42</TotalTime><Pages>1</Pages><Application>Microsoft Office Word</Application><AppVersion>16.0000</AppVersion><Company>ACME</Company></Properties>')
     custom = (DECL + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" '
               'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Big Bank</vt:lpwstr></property></Properties>')
     settings = DECL + f'<w:settings {WORD_NS}><w:zoom w:percent="100"/><w:docVars><w:docVar w:name="x" w:val="y"/></w:docVars><w:rsids><w:rsidRoot w:val="00A1"/></w:rsids></w:settings>'
@@ -248,18 +248,21 @@ def hidden_cases(write):
             wp(runs=run("Styled") + run(" hidden", '<w:rStyle w:val="Secret"/>')) +
             wp(runs=run("Old ") + f'<w:ins {mark(1)}>' + run("new") + f'</w:ins><w:del {mark(2)}><w:r><w:delText>gone</w:delText></w:r></w:del>') +
             wp(runs='<w:commentRangeStart w:id="0"/>' + run("Reviewed") + '<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>'))
-    doc = docx(body, core=core, app=app, custom=custom, settings=settings,
+    # A session ID recorded as an element of a style (ECMA-376 Part 1, 17.7.4.14 rsid), as mat2 0.15.0 strips it.
+    styles = STYLES.replace('<w:name w:val="Secret"/>', '<w:name w:val="Secret"/><w:rsid w:val="00C3"/>')
+    doc = docx(body, styles=styles, core=core, app=app, custom=custom, settings=settings,
                comments=DECL + f'<w:comments {WORD_NS}><w:comment w:id="0" w:author="Ana">{wp("Private remark")}</w:comment></w:comments>')
     clean = docx_result([para("Visible"), para("Styled"), para("Old new"), para("Reviewed")])
     cases = [{"note": "a Word document with document properties, custom properties, document variables, session IDs, tracked changes, a comment and hidden text",
               "input": b64(doc), "params": {}, "valid": True, "problems": [], "extension": "docx",
-              "removed": removed(("/docProps/app.xml", "metadata", 3), ("/docProps/core.xml", "metadata", 3), ("/docProps/custom.xml", "metadata", 1),
+              "removed": removed(("/docProps/app.xml", "metadata", 5), ("/docProps/core.xml", "metadata", 3), ("/docProps/custom.xml", "metadata", 1),
                                  ("/word/comments.xml", "comments", 1), ("/word/document.xml", "comments", 1), ("/word/document.xml", "hidden", 2),
                                  ("/word/document.xml", "personal", 3), ("/word/document.xml", "revisions", 2),
-                                 ("/word/settings.xml", "metadata", 1), ("/word/settings.xml", "personal", 2)),
+                                 ("/word/settings.xml", "metadata", 1), ("/word/settings.xml", "personal", 2),
+                                 ("/word/styles.xml", "personal", 1)),
               "file": described(parts_of(doc, minus=["/docProps/custom.xml", "/word/comments.xml"]), clean)}]
     cases.append({"note": "metadata only", "input": b64(doc), "params": {"remove": ["metadata"]}, "valid": True, "problems": [], "extension": "docx",
-                  "removed": removed(("/docProps/app.xml", "metadata", 3), ("/docProps/core.xml", "metadata", 3), ("/docProps/custom.xml", "metadata", 1),
+                  "removed": removed(("/docProps/app.xml", "metadata", 5), ("/docProps/core.xml", "metadata", 3), ("/docProps/custom.xml", "metadata", 1),
                                      ("/word/settings.xml", "metadata", 1)),
                   "file": described(parts_of(doc, minus=["/docProps/custom.xml"]), docx_result(
                       [para("Visible secret"), para("Styled hidden"), para("Old new"), para("Reviewed", comments=["0"])],

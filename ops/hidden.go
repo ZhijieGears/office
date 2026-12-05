@@ -86,8 +86,7 @@ func (c *cleaner) metadata() error {
 			}
 			n := 0
 			for _, e := range t.Root().Elems() {
-				switch e.Local {
-				case "Company", "Manager", "Template", "HyperlinkBase", "TotalTime":
+				if e.Local != "Application" {
 					e.Remove()
 					n++
 				}
@@ -411,8 +410,8 @@ func (c *cleaner) notes() error {
 	})
 }
 
-// Session IDs are the w:rsid* attributes and w:rsids; w:removePersonalInformation asks Word to drop personal
-// information on save (ECMA-376 Part 1, 17.15.1 Document Settings).
+// Session IDs are the w:rsid* attributes, the w:rsid element of a style (ECMA-376 Part 1, 17.7.4.14) and w:rsids;
+// w:removePersonalInformation asks Word to drop personal information on save (17.15.1 Document Settings).
 func (c *cleaner) personal() error {
 	if c.kind != KindWord {
 		return nil
@@ -434,6 +433,10 @@ func (c *cleaner) personal() error {
 			return err
 		}
 		n := 0
+		for _, e := range t.Find(NsW, "rsid") {
+			e.Remove()
+			n++
+		}
 		t.Walk(func(e *Node) bool {
 			if e.Kind == ElemNode {
 				n += e.RemoveAttrs(func(a Attr) bool { return a.Space == NsW && strings.HasPrefix(a.Local, "rsid") })

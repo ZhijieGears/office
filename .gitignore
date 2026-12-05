@@ -1,2 +1,4 @@
 # go test -cpuprofile and -c leave the test binary here; it must not be committed.
 *.test
+# Python bytecode that tests/make/make.py leaves behind.
+__pycache__/
