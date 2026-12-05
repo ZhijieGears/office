@@ -39,7 +39,7 @@
 
 ## 候选与选择
 
-十一个部分都还在比（`candidates.yaml` 里状态是进行中）：都是自己的实现，用 `archive/zip` 与一棵保留原字节的 XML 树写成，用例全过。xlsx 读取与 xlsx 大文件流式读对比 excelize；docx、xlsx、pptx、vsdx 读取，接受修订与 docx 合并另有原生测的 Python 与 Rust 候选（`bench/native.yaml`）。五类找到的候选与没测的理由见 `candidates.yaml`。
+十个部分都还在比（`candidates.yaml` 里状态是进行中）：都是自己的实现，用 `archive/zip` 与一棵保留原字节的 XML 树写成，用例全过。xlsx 读取与 xlsx 大文件流式读对比 excelize；docx、xlsx、pptx、vsdx 读取，接受修订与 docx 合并另有原生测的 Python 与 Rust 候选（`bench/native.yaml`）。五类找到的候选与没测的理由见 `candidates.yaml`。
 
 用 devkit 的 `gearbench` 量（用法与 `bench/` 的约定见 devkit 的 README），原始输出在 `bench/results/`。`bench/compare/parts.go` 列出每个部分的用例与 Go 的对比程序跑的候选（还在竞争、有的用例不过的写 `Same: true`），别的语言按原生方式量的候选列在 `bench/native.yaml`。
 
