@@ -1,0 +1,162 @@
+# power profile: performance (was performance)
+# go version go1.27.4 linux/amd64; 12th Gen Intel(R) Core(TM) i5-12450H; 7.0.0-42-generic
+# commit 274def1; 2026-12-05T21:49:23Z
+# parts: docx 读取, xlsx 读取, xlsx 大文件流式读, pptx 读取, 接受修订, docx 合并与插入片段, docx 拆分, vsdx 读取, 消毒, 清除隐藏信息; load: false; round 2 of 2
+goos: linux
+goarch: amd64
+pkg: github.com/ZhijieGears/office/bench/compare
+cpu: 12th Gen Intel(R) Core(TM) i5-12450H
+BenchmarkParts/docx_读取/c0-12          	     422	     66730 B/value	       752.0 allocs/value	    197076 cpu-ns/value	    140213 ns/value
+BenchmarkParts/docx_读取/c0-12          	     393	     66785 B/value	       752.0 allocs/value	    204798 cpu-ns/value	    145696 ns/value
+BenchmarkParts/docx_读取/c0-12          	     393	     67075 B/value	       752.0 allocs/value	    201180 cpu-ns/value	    142749 ns/value
+BenchmarkParts/docx_读取/c0-12          	     387	     66762 B/value	       752.0 allocs/value	    202310 cpu-ns/value	    143052 ns/value
+BenchmarkParts/docx_读取/c0-12          	     387	     66807 B/value	       752.0 allocs/value	    205078 cpu-ns/value	    145721 ns/value
+BenchmarkParts/xlsx_读取/c0-12          	     642	     96503 B/value	       475.9 allocs/value	    189598 cpu-ns/value	    107933 ns/value
+BenchmarkParts/xlsx_读取/c0-12          	     664	     96664 B/value	       476.0 allocs/value	    186655 cpu-ns/value	    104772 ns/value
+BenchmarkParts/xlsx_读取/c0-12          	     675	     96641 B/value	       475.9 allocs/value	    182751 cpu-ns/value	    102422 ns/value
+BenchmarkParts/xlsx_读取/c0-12          	     672	     96814 B/value	       476.0 allocs/value	    187213 cpu-ns/value	    105202 ns/value
+BenchmarkParts/xlsx_读取/c0-12          	     658	     96511 B/value	       475.9 allocs/value	    187697 cpu-ns/value	    105605 ns/value
+BenchmarkParts/xlsx_读取/c1-12          	     229	    444132 B/value	       954.9 allocs/value	    460041 cpu-ns/value	    297392 ns/value
+BenchmarkParts/xlsx_读取/c1-12          	     246	    444131 B/value	       954.9 allocs/value	    442958 cpu-ns/value	    284583 ns/value
+BenchmarkParts/xlsx_读取/c1-12          	     231	    444027 B/value	       954.9 allocs/value	    463014 cpu-ns/value	    296713 ns/value
+BenchmarkParts/xlsx_读取/c1-12          	     243	    444095 B/value	       954.8 allocs/value	    447645 cpu-ns/value	    288176 ns/value
+BenchmarkParts/xlsx_读取/c1-12          	     246	    444205 B/value	       954.9 allocs/value	    451532 cpu-ns/value	    291831 ns/value
+BenchmarkParts/xlsx_读取/c0on1-12       	    2768	     41120 B/value	       260.8 allocs/value	     91090 cpu-ns/value	     54694 ns/value
+BenchmarkParts/xlsx_读取/c0on1-12       	    2748	     41232 B/value	       260.8 allocs/value	     90123 cpu-ns/value	     54193 ns/value
+BenchmarkParts/xlsx_读取/c0on1-12       	    2734	     41215 B/value	       260.8 allocs/value	     89592 cpu-ns/value	     54022 ns/value
+BenchmarkParts/xlsx_读取/c0on1-12       	    2791	     41074 B/value	       260.8 allocs/value	     89339 cpu-ns/value	     53915 ns/value
+BenchmarkParts/xlsx_读取/c0on1-12       	    2799	     41249 B/value	       260.8 allocs/value	     90000 cpu-ns/value	     54457 ns/value
+BenchmarkParts/xlsx_读取/c1on1-12       	    2046	     34751 B/value	       354.2 allocs/value	    113358 cpu-ns/value	     77064 ns/value
+BenchmarkParts/xlsx_读取/c1on1-12       	    1996	     34906 B/value	       354.3 allocs/value	    113722 cpu-ns/value	     77013 ns/value
+BenchmarkParts/xlsx_读取/c1on1-12       	    1900	     34796 B/value	       354.2 allocs/value	    110324 cpu-ns/value	     74115 ns/value
+BenchmarkParts/xlsx_读取/c1on1-12       	    2008	     34853 B/value	       354.3 allocs/value	    110711 cpu-ns/value	     74702 ns/value
+BenchmarkParts/xlsx_读取/c1on1-12       	    1951	     34764 B/value	       354.2 allocs/value	    112581 cpu-ns/value	     76696 ns/value
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	      10	  46425806 B/value	    613551 allocs/value	  85016000 cpu-ns/value	  55597230 ns/value
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	      10	  46423483 B/value	    613551 allocs/value	  85168800 cpu-ns/value	  55881929 ns/value
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	      10	  46423485 B/value	    613551 allocs/value	  83237550 cpu-ns/value	  54737250 ns/value
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	      10	  46421253 B/value	    613551 allocs/value	  83789700 cpu-ns/value	  55010312 ns/value
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	      10	  46423500 B/value	    613551 allocs/value	  88318900 cpu-ns/value	  57640777 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243592488 B/value	   3455880 allocs/value	 569978750 cpu-ns/value	 426203467 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243591684 B/value	   3455876 allocs/value	 577636500 cpu-ns/value	 439060665 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243591308 B/value	   3455876 allocs/value	 567434000 cpu-ns/value	 431062880 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243592298 B/value	   3455878 allocs/value	 572068000 cpu-ns/value	 427840554 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243591098 B/value	   3455874 allocs/value	 594769250 cpu-ns/value	 463978042 ns/value
+BenchmarkParts/pptx_读取/c0-12                      	    1400	     36882 B/value	       427.1 allocs/value	     87924 cpu-ns/value	     62283 ns/value
+BenchmarkParts/pptx_读取/c0-12                      	    1326	     36898 B/value	       427.1 allocs/value	     84078 cpu-ns/value	     59822 ns/value
+BenchmarkParts/pptx_读取/c0-12                      	    1376	     36868 B/value	       427.1 allocs/value	     84248 cpu-ns/value	     58585 ns/value
+BenchmarkParts/pptx_读取/c0-12                      	    1560	     36874 B/value	       427.1 allocs/value	     82866 cpu-ns/value	     58679 ns/value
+BenchmarkParts/pptx_读取/c0-12                      	    1591	     36889 B/value	       427.1 allocs/value	     81359 cpu-ns/value	     56261 ns/value
+BenchmarkParts/接受修订/c0-12                         	    1117	     66577 B/value	       507.2 allocs/value	    123691 cpu-ns/value	     81786 ns/value
+BenchmarkParts/接受修订/c0-12                         	    1072	     66272 B/value	       507.2 allocs/value	    121323 cpu-ns/value	     80371 ns/value
+BenchmarkParts/接受修订/c0-12                         	     973	     66308 B/value	       507.2 allocs/value	    135156 cpu-ns/value	     88951 ns/value
+BenchmarkParts/接受修订/c0-12                         	    1005	     66168 B/value	       507.2 allocs/value	    128434 cpu-ns/value	     84639 ns/value
+BenchmarkParts/接受修订/c0-12                         	    1058	     66461 B/value	       507.2 allocs/value	    128714 cpu-ns/value	     84685 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                 	     312	    281068 B/value	      2367 allocs/value	    626969 cpu-ns/value	    473257 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                 	     378	    281740 B/value	      2367 allocs/value	    636260 cpu-ns/value	    447197 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                 	     388	    281547 B/value	      2367 allocs/value	    610686 cpu-ns/value	    429670 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                 	     379	    280948 B/value	      2367 allocs/value	    610600 cpu-ns/value	    428299 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                 	     398	    278970 B/value	      2367 allocs/value	    603954 cpu-ns/value	    421538 ns/value
+BenchmarkParts/docx_拆分/c0-12                      	     190	    725420 B/value	      5956 allocs/value	   1472421 cpu-ns/value	   1032298 ns/value
+BenchmarkParts/docx_拆分/c0-12                      	     187	    727733 B/value	      5956 allocs/value	   1533930 cpu-ns/value	   1080342 ns/value
+BenchmarkParts/docx_拆分/c0-12                      	     148	    731467 B/value	      5956 allocs/value	   1697092 cpu-ns/value	   1270079 ns/value
+BenchmarkParts/docx_拆分/c0-12                      	     182	    720391 B/value	      5956 allocs/value	   1555730 cpu-ns/value	   1075114 ns/value
+BenchmarkParts/docx_拆分/c0-12                      	     180	    730756 B/value	      5956 allocs/value	   1594510 cpu-ns/value	   1112965 ns/value
+BenchmarkParts/vsdx_读取/c0-12                      	    2236	     23899 B/value	       253.1 allocs/value	     52831 cpu-ns/value	     37450 ns/value
+BenchmarkParts/vsdx_读取/c0-12                      	    2500	     23896 B/value	       253.1 allocs/value	     53617 cpu-ns/value	     37353 ns/value
+BenchmarkParts/vsdx_读取/c0-12                      	    2682	     23904 B/value	       253.1 allocs/value	     54003 cpu-ns/value	     37480 ns/value
+BenchmarkParts/vsdx_读取/c0-12                      	    2682	     23901 B/value	       253.1 allocs/value	     53253 cpu-ns/value	     36875 ns/value
+BenchmarkParts/vsdx_读取/c0-12                      	    2739	     23890 B/value	       253.1 allocs/value	     51358 cpu-ns/value	     35424 ns/value
+BenchmarkParts/vsdx_读取/c1-12                      	     489	    441042 B/value	       444.9 allocs/value	    509242 cpu-ns/value	    202245 ns/value
+BenchmarkParts/vsdx_读取/c1-12                      	     504	    441103 B/value	       444.9 allocs/value	    510734 cpu-ns/value	    198094 ns/value
+BenchmarkParts/vsdx_读取/c1-12                      	     490	    441087 B/value	       444.9 allocs/value	    488560 cpu-ns/value	    200673 ns/value
+BenchmarkParts/vsdx_读取/c1-12                      	     540	    441115 B/value	       444.9 allocs/value	    481674 cpu-ns/value	    188561 ns/value
+BenchmarkParts/vsdx_读取/c1-12                      	     518	    441112 B/value	       444.9 allocs/value	    481831 cpu-ns/value	    185597 ns/value
+BenchmarkParts/vsdx_读取/c0on1-12                   	   10000	     24212 B/value	       270.0 allocs/value	     57404 cpu-ns/value	     39960 ns/value
+BenchmarkParts/vsdx_读取/c0on1-12                   	    9258	     24207 B/value	       270.0 allocs/value	     55851 cpu-ns/value	     39502 ns/value
+BenchmarkParts/vsdx_读取/c0on1-12                   	   10000	     24199 B/value	       270.0 allocs/value	     55904 cpu-ns/value	     39446 ns/value
+BenchmarkParts/vsdx_读取/c0on1-12                   	   10000	     24199 B/value	       270.0 allocs/value	     55355 cpu-ns/value	     39035 ns/value
+BenchmarkParts/vsdx_读取/c0on1-12                   	   10000	     24205 B/value	       270.0 allocs/value	     56231 cpu-ns/value	     39721 ns/value
+BenchmarkParts/vsdx_读取/c1on1-12                   	   13495	     18347 B/value	       116.3 allocs/value	     39705 cpu-ns/value	     28650 ns/value
+BenchmarkParts/vsdx_读取/c1on1-12                   	   14643	     18349 B/value	       116.3 allocs/value	     38557 cpu-ns/value	     27013 ns/value
+BenchmarkParts/vsdx_读取/c1on1-12                   	   14719	     18348 B/value	       116.3 allocs/value	     38513 cpu-ns/value	     26888 ns/value
+BenchmarkParts/vsdx_读取/c1on1-12                   	   14666	     18346 B/value	       116.3 allocs/value	     38613 cpu-ns/value	     26888 ns/value
+BenchmarkParts/vsdx_读取/c1on1-12                   	   14862	     18354 B/value	       116.3 allocs/value	     38286 cpu-ns/value	     26693 ns/value
+BenchmarkParts/消毒/c0-12                           	     405	    131236 B/value	      1077 allocs/value	    289117 cpu-ns/value	    206000 ns/value
+BenchmarkParts/消毒/c0-12                           	     404	    130227 B/value	      1077 allocs/value	    294755 cpu-ns/value	    208065 ns/value
+BenchmarkParts/消毒/c0-12                           	     381	    131503 B/value	      1077 allocs/value	    313411 cpu-ns/value	    225534 ns/value
+BenchmarkParts/消毒/c0-12                           	     392	    130404 B/value	      1077 allocs/value	    298773 cpu-ns/value	    213847 ns/value
+BenchmarkParts/消毒/c0-12                           	     384	    130407 B/value	      1077 allocs/value	    295106 cpu-ns/value	    209938 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                       	     176	    229531 B/value	      1736 allocs/value	    508688 cpu-ns/value	    370724 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                       	     207	    230281 B/value	      1736 allocs/value	    477206 cpu-ns/value	    333454 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                       	     201	    232110 B/value	      1736 allocs/value	    495153 cpu-ns/value	    344055 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                       	     200	    229888 B/value	      1736 allocs/value	    513690 cpu-ns/value	    359669 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                       	     208	    229871 B/value	      1736 allocs/value	    485309 cpu-ns/value	    337797 ns/value
+PASS
+ok  	github.com/ZhijieGears/office/bench/compare	110.307s
+native	docx 读取	python-docx	cases 7/21
+native	docx 读取	python-docx	value 402285 401104 75421
+native	docx 读取	python-docx	value 376048 375584 75421
+native	docx 读取	python-docx	value 375373 374935 75421
+native	docx 读取	python-docx	value 379993 379506 75421
+native	docx 读取	python-docx	value 388043 386666 75421
+native	xlsx 读取	openpyxl	cases 3/17
+native	xlsx 读取	openpyxl	value 322163 320483 60141
+native	xlsx 读取	openpyxl	value 294066 294004 60141
+native	xlsx 读取	openpyxl	value 297761 297569 60141
+native	xlsx 读取	openpyxl	value 300723 300456 60141
+native	xlsx 读取	openpyxl	value 308738 308363 60141
+native	xlsx 读取	calamine	cases 2/17
+native	xlsx 读取	calamine	value 5990 5986 101228
+native	xlsx 读取	calamine	value 5798 5794 101228
+native	xlsx 读取	calamine	value 5973 5968 101228
+native	xlsx 读取	calamine	value 6106 6101 101228
+native	xlsx 读取	calamine	value 5884 5883 101228
+native	pptx 读取	python-pptx	cases 6/13
+native	pptx 读取	python-pptx	value 907678 906694 76703
+native	pptx 读取	python-pptx	value 872591 872581 76703
+native	pptx 读取	python-pptx	value 909174 909150 76703
+native	pptx 读取	python-pptx	value 898183 897713 76703
+native	pptx 读取	python-pptx	value 874589 874399 76703
+native	接受修订	docx-revisions	cases 5/13
+native	接受修订	docx-revisions	value 416807 416552 112502
+native	接受修订	docx-revisions	value 348038 347377 112502
+native	接受修订	docx-revisions	value 350150 349117 112502
+native	接受修订	docx-revisions	value 353538 351992 112502
+native	接受修订	docx-revisions	value 354602 354236 112502
+native	docx 合并与插入片段	docxcompose	cases 3/7
+native	docx 合并与插入片段	docxcompose	value 1734586 1734558 163545
+native	docx 合并与插入片段	docxcompose	value 1674324 1674286 163545
+native	docx 合并与插入片段	docxcompose	value 1639015 1638959 163545
+native	docx 合并与插入片段	docxcompose	value 1655664 1655593 163545
+native	docx 合并与插入片段	docxcompose	value 1664765 1662575 163545
+native	vsdx 读取	vsdx	cases 3/12
+native	vsdx 读取	vsdx	value 96029 95873 187322
+native	vsdx 读取	vsdx	value 94832 94810 187322
+native	vsdx 读取	vsdx	value 99513 99184 187322
+native	vsdx 读取	vsdx	value 102558 102401 187322
+native	vsdx 读取	vsdx	value 104155 104121 187322
+native	xlsx 读取	office_oxide	cases 7/17
+native	xlsx 读取	office_oxide	value 28898 28887 250107
+native	xlsx 读取	office_oxide	value 27464 27456 250107
+native	xlsx 读取	office_oxide	value 27464 27458 250107
+native	xlsx 读取	office_oxide	value 26780 26773 250107
+native	xlsx 读取	office_oxide	value 28287 28248 250107
+native	接受修订	stetdoc	cases 10/13
+native	接受修订	stetdoc	value 37125 37076 320382
+native	接受修订	stetdoc	value 37126 37021 320382
+native	接受修订	stetdoc	value 37441 37369 320382
+native	接受修订	stetdoc	value 36083 36031 320382
+native	接受修订	stetdoc	value 35630 35581 320382
+native	vsdx 读取	MisterDiagram	cases 8/12
+native	vsdx 读取	MisterDiagram	value 608725 607906 658975
+native	vsdx 读取	MisterDiagram	value 611112 610255 658975
+native	vsdx 读取	MisterDiagram	value 582954 582732 658975
+native	vsdx 读取	MisterDiagram	value 567996 567635 658975
+native	vsdx 读取	MisterDiagram	value 577906 577742 658975
+native	xlsx 读取	umya-spreadsheet	cases 1/17
+native	xlsx 读取	umya-spreadsheet	value 225 225 700
+native	xlsx 读取	umya-spreadsheet	value 225 225 700
+native	xlsx 读取	umya-spreadsheet	value 221 221 700
+native	xlsx 读取	umya-spreadsheet	value 222 222 700
+native	xlsx 读取	umya-spreadsheet	value 221 221 700
+# other programs used 2.45 cores during the round
