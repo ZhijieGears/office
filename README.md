@@ -1,10 +1,28 @@
 # office
 
 - 契约：[`contract/openapi.yaml`](contract/openapi.yaml)；清单：[`gear.yaml`](gear.yaml)。
-- 各语言的实现都要通过的用例：`tests/cases/<操作>.json`，一个操作一个文件（`operation`、`cases`）。每个用例是一批里的一项：`params` 是整批共用的参数，`gear_test.go` 的 `batch` 写明哪几个字段组成请求里的一项（`a_text:a` 把用例的 `a_text` 放进那一项的 `a`），其余字段是这一项的结果；`batch` 的字段为空时，用例的 `request` 是整个请求，其余字段是整个响应。
+- 各语言的实现都要通过的用例：`tests/cases/<操作>.json`，一个操作一个文件（`operation`、`cases`），由 `python3 -I tests/make/make.py` 生成（只用标准库）：每个文件都在脚本里一个部件一个部件写出来，期望的结果照写进去的内容手写，不来自任何读取程序。每个用例是一批里的一项：`params` 是整批共用的参数，`gear_test.go` 的 `batch` 写明哪几个字段组成请求里的一项，`note` 说明这个用例测什么，其余字段是这一项的结果；`batch` 的字段为空时，用例的 `request` 是整个请求，其余字段是整个响应。
+- 写出文件的操作（接受修订、合并、拆分、消毒、清除隐藏信息），用例里每个输出的文件写成它装的东西：`parts` 是包里排好序的部件名，`read` 是同类的读取操作读它得到的结果；测试与对比程序读回输出再比。
+- 安全输入都在用例里：DTD 与外部实体、`..` 与只差大小写的部件名、压缩炸弹（声明的大小与实际解压的字节都查）、加密的文档、二进制的旧格式、宏、外链、内嵌对象、循环的样式继承。
 - Go：`github.com/ZhijieGears/office`；`office.New(数据目录, 配置)` 实现生成的 `gen.Handler`，launchpad 在进程内直接调，远程调用用 `gen.Client`，签名相同。操作的错误响应引用契约里的 `#/components/responses/Problem`，`Gear.NewError` 用 `gearkit.ProblemFor` 填它。
 - 单独运行：`gear-office serve --socket PATH` 或 `--port N`，有数据时加 `--data DIR`，有模型时加 `--models DIR`，配置用 `--config FILE`；`/healthz`、`/manifest` 与 `Gear-Timeout` 头来自 [gearkit](https://github.com/ZhijieGears/gearkit)。
-- 加载单位（数据包、原始文件、模型与从代码或数据建出来的东西）在 `New` 里登记进 `gearkit.Units`，默认启动时加载，配置的 `lazy` 改成第一次用到时；测试在两种方式下各跑一遍。数据包与原始文件的构建程序在 `data/`：`go run ./data/build`（用法见 gearkit 的 README）。
+- 没有加载单位：每个操作只用请求里的文件，不从代码或数据建任何东西。
+
+## 操作
+
+| 操作 | 路径 | 做什么 |
+| --- | --- | --- |
+| `readDocx` | `/docx/read` | 段落、标题层级、列表、表格、图片、页眉页脚、脚注尾注、批注、修订 |
+| `readXlsx` | `/xlsx/read` | 多表、合并单元格、公式值与公式文本、日期、样式、定义名；`rows` 只读一个行窗口，读完就停 |
+| `readPptx` | `/pptx/read` | 幻灯片、版式、形状文字、表格、图片、备注 |
+| `readVsdx` | `/vsdx/read` | 页面、形状文字与形状数据（含主控形状继承）、组合、连接 |
+| `acceptRevisions` | `/docx/accept-revisions` | 接受全部修订，返回文件与条数 |
+| `composeDocx` | `/docx/compose` | 把几份文档接在底稿后（分页、分节、直接接）或插到标记段落 |
+| `splitDocx` | `/docx/split` | 按标题、分页符或分节拆开 |
+| `sanitize` | `/sanitize` | 去掉宏、外链、内嵌对象，可选去掉超链接 |
+| `removeHidden` | `/remove-hidden` | 清除元数据、修订、批注、隐藏内容、备注与个人信息 |
+
+文件怎样传、问题怎样报、包的限额（`file_bytes`、`unpacked_bytes`、`parts`、`ratio`，由 gear.yaml 的 `config` 的 `limits` 改）写在契约的 `info.description`；配置的范围在 gear.yaml。
 
 功能目录分给这个 Gear 的功能：
 
@@ -22,6 +40,8 @@
 ## 性能目标
 
 ## 候选与选择
+
+十个部分都还在比（`candidates.yaml` 里状态是进行中）：都是自己的实现，用 `archive/zip` 与一棵保留原字节的 XML 树写成，用例全过；xlsx 读取对比 excelize。五类找到的候选与没测的理由见 `candidates.yaml`。
 
 用 devkit 的 `gearbench` 量（用法与 `bench/` 的约定见 devkit 的 README），原始输出在 `bench/results/`。`bench/compare/parts.go` 列出每个部分的用例与 Go 的对比程序跑的候选（还在竞争、有的用例不过的写 `Same: true`），别的语言按原生方式量的候选列在 `bench/native.yaml`。
 
