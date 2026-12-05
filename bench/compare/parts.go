@@ -25,6 +25,7 @@ type Candidate struct {
 type Part struct {
 	Name       string
 	File       string
+	Generate   func() []map[string]any
 	Select     func(c map[string]any) bool
 	Input      []string
 	Candidates []Candidate
@@ -38,6 +39,10 @@ var (
 var Parts = []Part{
 	{Name: "docx 读取", File: "read-docx.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.ReadDocx}}},
 	{Name: "xlsx 读取", File: "read-xlsx.json", Input: batchInput, Candidates: []Candidate{
+		{Name: Own, Footprint: "own", Run: own.ReadXlsx},
+		{Name: "excelize", Footprint: "excelize", Run: excelize.ReadXlsx, Same: true},
+	}},
+	{Name: "xlsx 大文件流式读", Generate: largeXlsx, Input: batchInput, Candidates: []Candidate{
 		{Name: Own, Footprint: "own", Run: own.ReadXlsx},
 		{Name: "excelize", Footprint: "excelize", Run: excelize.ReadXlsx, Same: true},
 	}},
@@ -70,6 +75,9 @@ func (p Part) OwnIndex() int {
 }
 
 func (p Part) Cases(root string) ([]map[string]any, error) {
+	if p.Generate != nil {
+		return p.Generate(), nil
+	}
 	b, err := os.ReadFile(filepath.Join(root, "tests", "cases", p.File))
 	if err != nil {
 		return nil, err

@@ -1,0 +1,78 @@
+"""Native benchmark loop for devkit v0.12.0 gearbench (bench/native.yaml): prints "value <ns> <cpu-ns> <B>" per
+sample, "mem <bytes>" when GEARBENCH_MEM=1 and "cases <passed>/<total>". Allocations come from tracemalloc."""
+import base64
+import gc
+import io
+import json
+import os
+import time
+import tracemalloc
+import zipfile
+
+INPUTS = ("input", "request", "params", "note")
+
+
+def load(name):
+    with open(os.path.join("..", "tests", "cases", name), encoding="utf-8") as f:
+        return json.load(f)["cases"]
+
+
+def data(case):
+    return base64.b64decode(case["input"], validate=True)
+
+
+def invalid(problem):
+    return {"valid": False, "problems": [problem]}
+
+
+def want(case):
+    return {k: v for k, v in case.items() if k not in INPUTS}
+
+
+def described(out, read):
+    """A written package as the cases hold it: sorted part names and what the candidate's own reader gives."""
+    names = sorted("/" + n for n in zipfile.ZipFile(io.BytesIO(out)).namelist())
+    return {"parts": names, "read": read(out)}
+
+
+def safe(run, case):
+    try:
+        return run(case)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def main(name, run, setup=lambda: None):
+    mem = os.environ.get("GEARBENCH_MEM") == "1"
+    if mem:
+        tracemalloc.start()
+        before = tracemalloc.get_traced_memory()[0]
+    setup()
+    cases = load(name)
+    if mem:
+        for _ in range(100):
+            for c in cases:
+                safe(run, c)
+        del cases
+        gc.collect()
+        print(f"mem {tracemalloc.get_traced_memory()[0] - before}")
+        tracemalloc.stop()
+        cases = load(name)
+    print(f"cases {sum(safe(run, c) == want(c) for c in cases)}/{len(cases)}")
+    tracemalloc.start()
+    allocated = 0
+    for c in cases:
+        start = tracemalloc.get_traced_memory()[0]
+        tracemalloc.reset_peak()
+        safe(run, c)
+        allocated += tracemalloc.get_traced_memory()[1] - start
+    tracemalloc.stop()
+    count = int(os.environ.get("GEARBENCH_COUNT", "5"))
+    for _ in range(count):
+        n, wall0, cpu0 = 0, time.perf_counter_ns(), time.process_time_ns()
+        while time.perf_counter_ns() - wall0 < 1_000_000_000:
+            for c in cases:
+                safe(run, c)
+            n += len(cases)
+        wall, cpu = time.perf_counter_ns() - wall0, time.process_time_ns() - cpu0
+        print(f"value {wall / n:.0f} {cpu / n:.0f} {allocated / len(cases):.0f}")
