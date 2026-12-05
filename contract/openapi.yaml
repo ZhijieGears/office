@@ -215,9 +215,9 @@ paths:
       summary: Strip macros, external references and embedded objects from Office documents
       description: |
         macros: VBA projects (vbaProject.bin, vbaData.xml), Excel 4.0 macro sheets and international macro sheets,
-        and ribbon customizations (customUI, whose callbacks call macros); a macro-enabled package becomes the plain
-        one (docm to docx, xlsm to xlsx, pptm to pptx, vsdm to vsdx, templates alike) and extension says the new file
-        extension.
+        ribbon customizations (customUI, whose callbacks call macros) and Word MACROBUTTON fields (replaced by the
+        text they show); a macro-enabled package becomes the plain one (docm to docx, xlsm to xlsx, pptm to pptx,
+        vsdm to vsdx, templates alike) and extension says the new file extension.
         external: every reference that makes an application fetch something from outside the file when it opens or
         refreshes it: external relationships other than hyperlinks (attached templates, linked images and media,
         frames, subdocuments, OLE links), Excel external workbook links (formulas that point into them keep their
@@ -250,7 +250,8 @@ paths:
       summary: Remove metadata, tracked changes, comments and hidden content from Office documents
       description: |
         metadata: the core, extended and custom document properties (author, last modified by, company, manager,
-        template, title, subject, keywords and the rest; the dates and the application name stay), custom XML data
+        template, title, subject, keywords and the rest; the dates and the application name stay; custom properties
+        named MSIP_Label_*, the legacy sensitivity labels, are labels and stay), custom XML data
         parts, Word document variables, the thumbnail and PowerPoint tags (the name and value pairs add-ins store on
         the presentation, its slides and shapes).
         revisions: accepts every tracked change (as acceptRevisions).
@@ -265,8 +266,8 @@ paths:
         its presentation properties (slide show, print and recent colour settings); the ZIP header of every member,
         changed or not, is rewritten with the time 1980-01-01 00:00, no comment, no extra fields and no creating
         system, and the archive comment goes.
-        labels: sensitivity labels (docMetadata/LabelInfo.xml); only when asked for, so a request without remove
-        keeps them.
+        labels: sensitivity labels, the docMetadata/LabelInfo.xml part and the legacy custom properties named
+        MSIP_Label_*; only when asked for, so a request without remove keeps them.
         randomize_ids replaces the identifiers Office copies from document to document, by which copies can be
         traced, with random ones: Word's list identifiers (w:nsid), PowerPoint's slide creation IDs (p14:creationId)
         and the slide, slide master and slide layout IDs, kept in their order and range (the sections that list

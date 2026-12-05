@@ -1,0 +1,12 @@
+# native candidates' passed cases (stderr 'passed', GEARBENCH_COUNT=1), commit 958a7eb + uncommitted harness change
+docx 读取 | python-docx | ['cases 7/21'] | ['passed 1,8,9,10,16,17,20'] 0
+xlsx 读取 | openpyxl | ['cases 3/17'] | ['passed 7,13,14'] 0
+xlsx 读取 | calamine | ['cases 2/17'] | ['passed 7,13'] 0
+pptx 读取 | python-pptx | ['cases 6/13'] | ['passed 0,1,2,3,9,10'] 0
+接受修订 | docx-revisions | ['cases 5/13'] | ['passed 1,2,3,9,10'] 0
+docx 合并与插入片段 | docxcompose | ['cases 3/7'] | ['passed 3,4,6'] 0
+vsdx 读取 | vsdx | ['cases 3/12'] | ['passed 2,8,9'] 0
+xlsx 读取 | office_oxide | ['cases 7/17'] | ['passed 3,4,5,7,9,11,14'] 0
+接受修订 | stetdoc | ['cases 10/13'] | ['passed 1,2,3,4,6,7,8,9,10,12'] 0
+vsdx 读取 | MisterDiagram | ['cases 8/12'] | ['passed 0,1,2,3,6,7,8,9'] 0
+xlsx 读取 | umya-spreadsheet | ['cases 1/17'] | ['passed 7'] 0

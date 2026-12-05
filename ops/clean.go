@@ -47,18 +47,22 @@ func (c *cleaner) record(kind gen.RemovedKind, part string, n int) {
 }
 
 func (c *cleaner) drop(source string, r Rel, kind gen.RemovedKind) {
+	if c.forget(source, r, kind) && !r.External && c.p.Has(r.Part) {
+		c.record(kind, r.Part, 1)
+	}
+}
+
+func (c *cleaner) forget(source string, r Rel, kind gen.RemovedKind) bool {
 	m := c.dropRel[source]
 	if m == nil {
 		m = map[string]gen.RemovedKind{}
 		c.dropRel[source] = m
 	}
 	if _, ok := m[r.ID]; ok {
-		return
+		return false
 	}
 	m[r.ID] = kind
-	if !r.External && c.p.Has(r.Part) {
-		c.record(kind, r.Part, 1)
-	}
+	return true
 }
 
 func (c *cleaner) eachRel(f func(source string, r Rel)) error {
@@ -352,12 +356,12 @@ func sanitize(data []byte, l Limits, kinds []string) (gen.CleanResult, error) {
 	}
 	if c.kind == KindWord {
 		if want("external") {
-			if err := c.wordFields([]string{"DDE", "DDEAUTO", "INCLUDETEXT", "INCLUDEPICTURE", "LINK", "IMPORT"}, RemovedExternal); err != nil {
+			if err := c.wordFields([]string{"DDE", "DDEAUTO", "INCLUDETEXT", "INCLUDEPICTURE", "LINK", "IMPORT"}, RemovedExternal, nil); err != nil {
 				return gen.CleanResult{}, err
 			}
 		}
 		if want("hyperlinks") {
-			if err := c.wordFields([]string{"HYPERLINK"}, RemovedHyperlinks); err != nil {
+			if err := c.wordFields([]string{"HYPERLINK"}, RemovedHyperlinks, nil); err != nil {
 				return gen.CleanResult{}, err
 			}
 		}
@@ -380,6 +384,12 @@ func (c *cleaner) macros() error {
 	}
 	if len(sheets) > 0 {
 		if err := c.removeSheets(sheets, RemovedMacros); err != nil {
+			return err
+		}
+	}
+	if c.kind == KindWord {
+		// A MACROBUTTON field runs a macro or a Word command when double-clicked (ISO/IEC 29500-1 17.16.5).
+		if err := c.wordFields([]string{"MACROBUTTON"}, RemovedMacros, macroButtonText); err != nil {
 			return err
 		}
 	}
@@ -574,7 +584,33 @@ func (c *cleaner) externalWorkbooks() error {
 	return c.stripFormulas(external, RemovedExternal)
 }
 
-func (c *cleaner) wordFields(names []string, kind gen.RemovedKind) error {
+// macroButtonText is what a MACROBUTTON field shows: the instruction after the field name and the macro name
+// (ISO/IEC 29500-1 17.16.5 field definitions, MACROBUTTON: MACROBUTTON MacroName DisplayText).
+func macroButtonText(instr string) string {
+	f := strings.Fields(instr)
+	if len(f) < 3 {
+		return ""
+	}
+	rest := strings.TrimSpace(instr)
+	for _, w := range f[:2] {
+		rest = strings.TrimSpace(strings.TrimPrefix(rest, w))
+	}
+	return rest
+}
+
+// textRun is a run of the text s with the run properties of like, xml:space preserved (ISO/IEC 29500-1 17.3.3 run content, t).
+func textRun(like *Node, s string) *Node {
+	r := NewElem(like.Prefix, "r", NsW)
+	if p := like.Child(NsW, "rPr"); p != nil {
+		r.Append(p.Clone())
+	}
+	t := NewElem(like.Prefix, "t", NsW, Attr{Prefix: "xml", Local: "space", Space: "http://www.w3.org/XML/1998/namespace", Value: "preserve"})
+	t.Append(NewText(s))
+	r.Append(t)
+	return r
+}
+
+func (c *cleaner) wordFields(names []string, kind gen.RemovedKind, display func(string) string) error {
 	parts, err := wordStories(c.p, c.main)
 	if err != nil {
 		return err
@@ -587,11 +623,16 @@ func (c *cleaner) wordFields(names []string, kind gen.RemovedKind) error {
 		n := 0
 		for _, f := range t.Find(NsW, "fldSimple") {
 			if fieldIs(f.Attr(NsW, "instr"), names) {
+				if display != nil && len(f.Find(NsW, "t")) == 0 {
+					if s := display(f.Attr(NsW, "instr")); s != "" {
+						f.Append(textRun(f, s))
+					}
+				}
 				f.Unwrap()
 				n++
 			}
 		}
-		n += removeComplexFields(t, names)
+		n += removeComplexFields(t, names, display)
 		c.record(kind, part, n)
 	}
 	return nil
@@ -604,7 +645,7 @@ func fieldIs(instr string, names []string) bool {
 
 // removeComplexFields handles fields of fldChar begin, instruction, separate, result, end (ISO/IEC 29500-1
 // 17.16.18), which may span runs and paragraphs: the runs from begin to separate and the end run go.
-func removeComplexFields(doc *Node, names []string) int {
+func removeComplexFields(doc *Node, names []string, display func(string) string) int {
 	runs := doc.Find(NsW, "r")
 	type field struct {
 		begin, sep int
@@ -634,6 +675,12 @@ func removeComplexFields(doc *Node, names []string) int {
 						last := f.sep
 						if last < 0 {
 							last = i
+							if display != nil {
+								if s := display(f.instr.String()); s != "" {
+									b := runs[f.begin]
+									b.Parent.Insert(b.Index(), textRun(b, s))
+								}
+							}
 						}
 						for j := f.begin; j <= last; j++ {
 							drop = append(drop, j)

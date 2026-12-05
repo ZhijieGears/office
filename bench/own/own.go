@@ -44,6 +44,12 @@ func requestOf[R any, P interface {
 	*R
 	request
 }](c map[string]any) P {
+	id := caseKey{reflect.TypeFor[R](), reflect.ValueOf(c).Pointer()}
+	if v, ok := requests.Load(id); ok {
+		if cached, ok := v.(P); ok {
+			return cached
+		}
+	}
 	body := map[string]any{}
 	if r, ok := c["request"]; ok {
 		body, _ = r.(map[string]any)
@@ -61,17 +67,16 @@ func requestOf[R any, P interface {
 	}
 	var r R
 	p := P(&r)
-	key := reflect.TypeFor[R]().Name() + string(b)
-	if v, ok := requests.Load(key); ok {
-		if cached, ok := v.(P); ok {
-			return cached
-		}
-	}
 	if err := p.UnmarshalJSON(b); err != nil {
 		panic(err)
 	}
-	requests.Store(key, p)
+	requests.Store(id, p)
 	return p
+}
+
+type caseKey struct {
+	t reflect.Type
+	m uintptr
 }
 
 func first[T any](rs []T) *T { return &rs[0] }

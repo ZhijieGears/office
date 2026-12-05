@@ -38,6 +38,11 @@ func removeHidden(data []byte, l Limits, kinds []string, randomize bool) (gen.Cl
 		{"personal", c.personal},
 		{"labels", c.labels},
 	}
+	if want("metadata") || want("labels") {
+		if err := c.customProperties(want("metadata"), want("labels")); err != nil {
+			return gen.CleanResult{}, err
+		}
+	}
 	for _, s := range steps {
 		if want(s.kind) {
 			if err := s.run(); err != nil {
@@ -56,7 +61,7 @@ func removeHidden(data []byte, l Limits, kinds []string, randomize bool) (gen.Cl
 func (c *cleaner) metadata() error {
 	err := c.eachRel(func(source string, r Rel) {
 		switch r.Kind {
-		case "custom-properties", "customXml", "thumbnail", "tags":
+		case "customXml", "thumbnail", "tags":
 			c.drop(source, r, RemovedMetadata)
 		}
 	})
@@ -540,6 +545,42 @@ func (c *cleaner) labels() error {
 	for _, r := range rels {
 		if r.Kind == "classificationlabels" {
 			c.drop("/", r, RemovedLabels)
+		}
+	}
+	return nil
+}
+
+// customProperties removes the custom document properties: the legacy sensitivity labels, properties named
+// MSIP_Label_* ([MS-OFFCRYPTO] section 2.6.3 LabelInfo versus Custom Document Properties), under labels, the rest
+// under metadata. The part goes when no property is left.
+func (c *cleaner) customProperties(metadata, labels bool) error {
+	rels, err := c.relsOf("/")
+	if err != nil {
+		return err
+	}
+	for _, r := range rels {
+		if r.Kind != "custom-properties" || r.External || !c.p.Has(r.Part) {
+			continue
+		}
+		t, err := c.tree(r.Part)
+		if err != nil {
+			return err
+		}
+		left := 0
+		for _, e := range t.Root().Elems() {
+			kind, remove := RemovedMetadata, metadata
+			if strings.HasPrefix(e.Attr("", "name"), "MSIP_Label_") {
+				kind, remove = RemovedLabels, labels
+			}
+			if !remove {
+				left++
+				continue
+			}
+			e.Remove()
+			c.record(kind, r.Part, 1)
+		}
+		if left == 0 {
+			c.forget("/", r, RemovedMetadata)
 		}
 	}
 	return nil

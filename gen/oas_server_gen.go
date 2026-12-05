@@ -71,41 +71,44 @@ type Handler interface {
 	// RemoveHidden implements removeHidden operation.
 	//
 	// Metadata: the core, extended and custom document properties (author, last modified by, company,
-	// manager, template, title, subject, keywords and the rest; the dates and the application name stay),
-	// custom XML data parts, Word document variables, the thumbnail and PowerPoint tags (the name and
-	// value pairs add-ins store on the presentation, its slides and shapes). revisions: accepts every
-	// tracked change (as acceptRevisions). comments: comments, their replies, authors and anchors; Excel
-	// notes and threaded comments; PowerPoint comments and comment authors. hidden: Word hidden text;
-	// Excel hidden and very hidden sheets (formulas that point into them keep their cached values without
-	// the formula) and the cells of hidden rows and columns (the rows and columns stay, empty); PowerPoint
-	// hidden slides; Word's glossary document (building blocks and AutoText stored in the file). notes:
+	// manager, template, title, subject, keywords and the rest; the dates and the application name stay;
+	// custom properties named MSIP_Label_, the legacy sensitivity labels, are labels and stay), custom XML
+	// data parts, Word document variables, the thumbnail and PowerPoint tags (the name and value pairs
+	// add-ins store on the presentation, its slides and shapes). revisions: accepts every tracked change
+	// (as acceptRevisions). comments: comments, their replies, authors and anchors; Excel notes and
+	// threaded comments; PowerPoint comments and comment authors. hidden: Word hidden text; Excel hidden
+	// and very hidden sheets (formulas that point into them keep their cached values without the formula)
+	// and the cells of hidden rows and columns (the rows and columns stay, empty); PowerPoint hidden
+	// slides; Word's glossary document (building blocks and AutoText stored in the file). notes:
 	// PowerPoint speaker notes. personal: the editing session IDs (rsid) Word records, and Word's setting
 	// that removes personal information on save is turned on; printer settings, Word's web settings,
 	// PowerPoint's view properties and the content of its presentation properties (slide show, print and
 	// recent colour settings); the ZIP header of every member, changed or not, is rewritten with the time
 	// 1980-01-01 00:00, no comment, no extra fields and no creating system, and the archive comment goes.
-	// labels: sensitivity labels (docMetadata/LabelInfo.xml); only when asked for, so a request without
-	// remove keeps them. randomize_ids replaces the identifiers Office copies from document to document,
-	// by which copies can be traced, with random ones: Word's list identifiers (w:nsid), PowerPoint's
-	// slide creation IDs (p14:creationId) and the slide, slide master and slide layout IDs, kept in their
-	// order and range (the sections that list slides follow). They are not listed in removed.
+	// labels: sensitivity labels, the docMetadata/LabelInfo.xml part and the legacy custom properties
+	// named MSIP_Label_; only when asked for, so a request without remove keeps them. randomize_ids
+	// replaces the identifiers Office copies from document to document, by which copies can be traced,
+	// with random ones: Word's list identifiers (w:nsid), PowerPoint's slide creation IDs (p14:creationId)
+	// and the slide, slide master and slide layout IDs, kept in their order and range (the sections that
+	// list slides follow). They are not listed in removed.
 	//
 	// POST /remove-hidden
 	RemoveHidden(ctx context.Context, req *RemoveHiddenRequest) (*RemoveHiddenOK, error)
 	// Sanitize implements sanitize operation.
 	//
 	// Macros: VBA projects (vbaProject.bin, vbaData.xml), Excel 4.0 macro sheets and international macro
-	// sheets, and ribbon customizations (customUI, whose callbacks call macros); a macro-enabled package
-	// becomes the plain one (docm to docx, xlsm to xlsx, pptm to pptx, vsdm to vsdx, templates alike) and
-	// extension says the new file extension. external: every reference that makes an application fetch
-	// something from outside the file when it opens or refreshes it: external relationships other than
-	// hyperlinks (attached templates, linked images and media, frames, subdocuments, OLE links), Excel
-	// external workbook links (formulas that point into them keep their cached values without the
-	// formula), data connections and query tables, and Word fields that fetch or run (DDE, DDEAUTO,
-	// INCLUDETEXT, INCLUDEPICTURE, LINK, IMPORT), which keep their last result as plain text. embedded:
-	// OLE objects and embedded packages (their preview picture is dropped with them), ActiveX controls.
-	// hyperlinks: links the reader must click; their text stays. Not removed unless asked. Images, charts
-	// and diagrams are not objects in this sense and stay; image metadata is the image Gear's.
+	// sheets, ribbon customizations (customUI, whose callbacks call macros) and Word MACROBUTTON fields
+	// (replaced by the text they show); a macro-enabled package becomes the plain one (docm to docx, xlsm
+	// to xlsx, pptm to pptx, vsdm to vsdx, templates alike) and extension says the new file extension.
+	// external: every reference that makes an application fetch something from outside the file when it
+	// opens or refreshes it: external relationships other than hyperlinks (attached templates, linked
+	// images and media, frames, subdocuments, OLE links), Excel external workbook links (formulas that
+	// point into them keep their cached values without the formula), data connections and query tables,
+	// and Word fields that fetch or run (DDE, DDEAUTO, INCLUDETEXT, INCLUDEPICTURE, LINK, IMPORT), which
+	// keep their last result as plain text. embedded: OLE objects and embedded packages (their preview
+	// picture is dropped with them), ActiveX controls. hyperlinks: links the reader must click; their text
+	// stays. Not removed unless asked. Images, charts and diagrams are not objects in this sense and stay;
+	// image metadata is the image Gear's.
 	//
 	// POST /sanitize
 	Sanitize(ctx context.Context, req *SanitizeRequest) (*SanitizeOK, error)

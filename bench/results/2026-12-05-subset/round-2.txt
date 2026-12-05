@@ -1,0 +1,23 @@
+# go run ./subset <part> <indexes> over the cases in passed.txt (bench/own caches each case's request, measured with the uncommitted change on 958a7eb); round 2 of 2; power profile: performance; another session's benches ran meanwhile, load average about 3.5 of 12 threads
+== docx 读取 / python-docx (1,8,9,10,16,17,20)
+value 89671 117343 44174 value 90368 117632 44174 value 90556 118311 44174 value 91124 119417 44174 value 88467 116892 44174 
+== xlsx 读取 / openpyxl (7,13,14)
+value 30359 40908 17075 value 31159 41581 17075 value 30762 41471 17075 value 31548 42137 17075 value 30991 41402 17075 
+== xlsx 读取 / calamine (7,13)
+value 26938 35411 14297 value 26727 35292 14297 value 26194 34362 14297 value 26520 35254 14297 value 25866 34521 14297 
+== pptx 读取 / python-pptx (0,1,2,3,9,10)
+value 130069 170593 66186 value 137591 178916 66186 value 133590 175112 66186 value 133486 175442 66186 value 131926 173847 66186 
+== 接受修订 / docx-revisions (1,2,3,9,10)
+value 134975 201440 127207 value 138807 206028 127207 value 134232 198690 127207 value 146448 209171 127207 value 139478 203497 127207 
+== docx 合并与插入片段 / docxcompose (3,4,6)
+value 321421 467229 211953 value 320288 460345 211953 value 321028 469388 211953 value 319805 457158 211953 value 327428 480281 211953 
+== vsdx 读取 / vsdx (2,8,9)
+value 49518 63918 24178 value 49221 63529 24178 value 49641 64337 24178 value 47737 62383 24178 value 47875 62579 24178 
+== xlsx 读取 / office_oxide (3,4,5,7,9,11,14)
+value 82723 126880 71531 value 81062 124793 71531 value 82251 126842 71531 value 81450 125390 71531 value 82029 126635 71531 
+== 接受修订 / stetdoc (1,2,3,4,6,7,8,9,10,12)
+value 80921 119170 64934 value 80730 118908 64934 value 83044 123329 64934 value 82040 123099 64934 value 79212 119346 64934 
+== vsdx 读取 / MisterDiagram (0,1,2,3,6,7,8,9)
+value 61959 81407 32244 value 62735 81637 32244 value 62294 81994 32244 value 61049 80533 32244 value 63663 82427 32244 
+== xlsx 读取 / umya-spreadsheet (7)
+value 550 752 416 value 547 751 416 value 547 750 416 value 557 763 416 value 546 746 416 

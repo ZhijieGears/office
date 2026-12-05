@@ -267,8 +267,10 @@ fn main() {
         println!("mem {}", LIVE.load(Ordering::Relaxed).saturating_sub(before));
     }
     let all = load();
-    let cases: Vec<Value> = all.iter().filter(|c| run(c) == want(c)).cloned().collect();
+    let passed: Vec<usize> = (0..all.len()).filter(|&i| run(&all[i]) == want(&all[i])).collect();
+    let cases: Vec<Value> = passed.iter().map(|&i| all[i].clone()).collect();
     println!("cases {}/{}", cases.len(), all.len());
+    eprintln!("passed {}", passed.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","));
     // Timed over the cases passed, as gearbench's same-case readings are (devkit v0.12.2 README); all when none pass.
     let cases = if cases.is_empty() { all } else { cases };
     let a0 = ALLOCATED.load(Ordering::Relaxed);

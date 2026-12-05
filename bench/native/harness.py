@@ -6,6 +6,7 @@ import gc
 import io
 import json
 import os
+import sys
 import time
 import tracemalloc
 import zipfile
@@ -59,8 +60,10 @@ def main(name, run, setup=lambda: None):
         print(f"mem {tracemalloc.get_traced_memory()[0] - before}")
         tracemalloc.stop()
         cases = load(name)
-    passing = [c for c in cases if safe(run, c) == want(c)]
+    passed = [i for i, c in enumerate(cases) if safe(run, c) == want(c)]
+    passing = [cases[i] for i in passed]
     print(f"cases {len(passing)}/{len(cases)}")
+    print("passed " + ",".join(map(str, passed)), file=sys.stderr)
     # Timed over the cases the candidate passes, as gearbench's same-case readings are (devkit v0.12.2 README).
     cases = passing or cases
     tracemalloc.start()

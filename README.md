@@ -39,9 +39,9 @@
 
 ## 候选与选择
 
-每个部分都选了自己的实现：用 `archive/zip` 与一棵保留原字节的 XML 树写成，用例全过，别的候选不是用例过不全，就是要另起运行时或服务。接受修订、docx 合并与插入片段、清除隐藏信息已发布；其余七个部分还在比（`candidates.yaml` 里状态是进行中），还要测或写明理由的候选与缺的参照写在那里。内嵌图片的元数据（EXIF、XMP）停放：等 image 的元数据清除部分发布后，用 gear.yaml 的 `needs` 在进程内调用，不在这里另写。读数、每个候选没选的理由与五类找到的候选见 `candidates.yaml`。
+每个部分都选了自己的实现并已发布：用 `archive/zip` 与一棵保留原字节的 XML 树写成，用例全过，别的候选不是用例过不全，就是要另起运行时或服务。Rust 的 office_oxide（xlsx 读取）与 stetdoc（接受修订）在它们过的用例上比自己的快约 3 倍，但主要用例不过、不拦压缩炸弹，进 Go 还要 cgo 或 WASM。内嵌图片的元数据（EXIF、XMP）停放：等 image 的元数据清除部分发布后，用 gear.yaml 的 `needs` 在进程内调用，不在这里另写。读数、每个候选没选的理由与五类找到的候选见 `candidates.yaml`。
 
-用 devkit 的 `gearbench` 量（用法与 `bench/` 的约定见 devkit 的 README），原始输出在 `bench/results/`。`bench/compare/parts.go` 列出每个部分的用例与 Go 的对比程序跑的候选（还在竞争、有的用例不过的写 `Same: true`），别的语言按原生方式量的候选列在 `bench/native.yaml`。
+用 devkit 的 `gearbench` 量（用法与 `bench/` 的约定见 devkit 的 README），原始输出在 `bench/results/`。`bench/compare/parts.go` 列出每个部分的用例与 Go 的对比程序跑的候选（还在竞争、有的用例不过的写 `Same: true`），别的语言按原生方式量的候选列在 `bench/native.yaml`：原生程序只对它过的用例计时，把过的用例的序号写到 stderr（`passed 3,7`），`bench/subset` 在同一批用例上量自己的实现，结果在 `bench/results/<日期>-subset/`。消毒的输出用 oletools 核对：`go run ./oletools <目录> [文件…]` 写出输入与输出，`native/oletools_check.py <目录>` 查。
 
 ## 版本
 

@@ -186,8 +186,11 @@ def sanitize_cases(write):
            '<o:OLEObject Type="Embed" ProgID="Package" ShapeID="ole1" DrawAspect="Icon" ObjectID="_1" r:id="rOle"/></w:object></w:r>')
     dde = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> DDEAUTO c:\\\\windows\\\\system32\\\\cmd.exe "/k calc" </w:instrText></w:r>'
            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + run("cached") + '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    button = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> MACROBUTTON ShowSecret Click here </w:instrText></w:r>'
+              '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    simple_button = '<w:fldSimple w:instr=" MACROBUTTON Go Press to go "/>'
     settings = DECL + f'<w:settings {WORD_NS}><w:attachedTemplate r:id="rTpl"/></w:settings>'
-    docm = docx(wp("Macro document") + wp(runs=dde) + wp(runs=ole) + wp(runs='<w:hyperlink r:id="rLink">' + run("Link") + '</w:hyperlink>'),
+    docm = docx(wp("Macro document") + wp(runs=dde) + wp(runs=run("Then ") + button) + wp(runs=simple_button) + wp(runs=ole) + wp(runs='<w:hyperlink r:id="rLink">' + run("Link") + '</w:hyperlink>'),
                 main_ct="application/vnd.ms-word.document.macroEnabled.main+xml", settings=settings,
                 media=[("image1.png", RED)],
                 doc_rels=[("rVba", MSRT + "vbaProject", "vbaProject.bin"), ("rOle", RT + "oleObject", "embeddings/oleObject1.bin"),
@@ -199,18 +202,18 @@ def sanitize_cases(write):
                        ("word/embeddings/oleObject1.bin", b"OLE", None),
                        ("word/_rels/settings.xml.rels", rels([("rTpl", RT + "attachedTemplate", "https://attacker.example/t.dotm", True)]), None),
                        ("customUI/customUI14.xml", DECL + '<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="Go"/>', None)])
-    clean_body = [para("Macro document"), para("cached"), para(""), para("Link")]
+    clean_body = [para("Macro document"), para("cached"), para("Then Click here"), para("Press to go"), para(""), para("Link")]
     gone = ["/word/vbaProject.bin", "/word/_rels/vbaProject.bin.rels", "/word/vbaData.xml", "/word/embeddings/oleObject1.bin",
             "/word/media/image1.png", "/word/_rels/settings.xml.rels", "/customUI/customUI14.xml"]
-    cases = [{"note": "a macro-enabled Word document: VBA project and its data, ribbon customization, attached template, DDEAUTO field, embedded package object with its preview; the hyperlink stays",
+    cases = [{"note": "a macro-enabled Word document: VBA project and its data, ribbon customization, attached template, DDEAUTO field, MACROBUTTON fields (replaced by their text), embedded package object with its preview; the hyperlink stays",
               "input": b64(docm), "params": {}, "valid": True, "problems": [], "extension": "docx",
-              "removed": removed(("/customUI/customUI14.xml", "macros", 1), ("/word/document.xml", "external", 1), ("/word/document.xml", "macros", 1),
+              "removed": removed(("/customUI/customUI14.xml", "macros", 1), ("/word/document.xml", "external", 1), ("/word/document.xml", "macros", 3),
                                  ("/word/embeddings/oleObject1.bin", "embedded", 1), ("/word/settings.xml", "external", 1),
                                  ("/word/vbaData.xml", "macros", 1), ("/word/vbaProject.bin", "macros", 1)),
               "file": described(parts_of(docm, minus=gone), docx_result(clean_body))}]
     cases.append({"note": "hyperlinks only: the link goes, its text and the macros stay", "input": b64(docm), "params": {"remove": ["hyperlinks"]},
                   "valid": True, "problems": [], "extension": "docm", "removed": removed(("/word/document.xml", "hyperlinks", 1)),
-                  "file": described(parts_of(docm), docx_result([para("Macro document"), para("cached"),
+                  "file": described(parts_of(docm), docx_result([para("Macro document"), para("cached"), para("Then "), para(""),
                                                                       para("", images=[{"part": "/word/media/image1.png", "name": "ole1"}]), para("Link")],
                                                                      images=[img("/word/media/image1.png", RED)]))})
     ext = DECL + f'<externalLink xmlns="{S}" xmlns:r="{R}"><externalBook r:id="rP"><sheetNames><sheetName val="Other"/></sheetNames></externalBook></externalLink>'
@@ -265,7 +268,10 @@ def hidden_cases(write):
     app = (DECL + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Template>Normal.dotm</Template>'
            '<TotalTime>42</TotalTime><Pages>1</Pages><Application>Microsoft Office Word</Application><AppVersion>16.0000</AppVersion><Company>ACME</Company></Properties>')
     custom = (DECL + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" '
-              'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Big Bank</vt:lpwstr></property></Properties>')
+              'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Big Bank</vt:lpwstr></property>'
+              # Legacy sensitivity label properties ([MS-OFFCRYPTO] section 2.6.3), kept unless labels are asked for.
+              '<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="MSIP_Label_11111111-2222-3333-4444-555555555555_Enabled"><vt:lpwstr>true</vt:lpwstr></property>'
+              '<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="4" name="MSIP_Label_11111111-2222-3333-4444-555555555555_Name"><vt:lpwstr>Confidential</vt:lpwstr></property></Properties>')
     settings = DECL + f'<w:settings {WORD_NS}><w:zoom w:percent="100"/><w:docVars><w:docVar w:name="x" w:val="y"/></w:docVars><w:rsids><w:rsidRoot w:val="00A1"/></w:rsids></w:settings>'
     body = ('<w:p w:rsidR="00A1" w:rsidRDefault="00A1"><w:r w:rsidRPr="00B2"><w:t>Visible</w:t></w:r>' + run(" secret", "<w:vanish/>") + '</w:p>' +
             wp(runs=run("Styled") + run(" hidden", '<w:rStyle w:val="Secret"/>')) +
@@ -288,10 +294,11 @@ def hidden_cases(write):
                               ("word/webSettings.xml", DECL + f'<w:webSettings {WORD_NS}><w:optimizeForBrowser/></w:webSettings>', OX + "wordprocessingml.webSettings+xml"),
                               ("docMetadata/LabelInfo.xml", label, None)]))
     clean = docx_result([para("Visible"), para("Styled"), para("Old new"), para("Reviewed")])
-    word_parts = parts_of(doc, minus=["/docProps/custom.xml", "/word/comments.xml", "/word/glossary/document.xml",
+    word_parts = parts_of(doc, minus=["/word/comments.xml", "/word/glossary/document.xml",
                                       "/word/glossary/_rels/document.xml.rels", "/word/glossary/styles.xml", "/word/webSettings.xml"])
     cases = [{"note": "a Word document with document properties, custom properties, document variables, session IDs, tracked changes, a comment, hidden text, "
-                      "a glossary document, web settings, a sensitivity label and ZIP headers with a time, comments and an extra field: the label stays",
+                      "a glossary document, web settings, sensitivity labels (a LabelInfo part and legacy custom properties) and ZIP headers with a time, "
+                      "comments and an extra field: the labels stay",
               "input": b64(doc), "params": {}, "valid": True, "problems": [], "extension": "docx",
               "removed": removed(("/docProps/app.xml", "metadata", 5), ("/docProps/core.xml", "metadata", 3), ("/docProps/custom.xml", "metadata", 1),
                                  ("/word/comments.xml", "comments", 1), ("/word/document.xml", "comments", 1), ("/word/document.xml", "hidden", 2),
@@ -303,15 +310,19 @@ def hidden_cases(write):
     unread = docx_result([para("Visible secret"), para("Styled hidden"), para("Old new"), para("Reviewed", comments=["0"])],
                          comments=[{"id": "0", "author": "Ana", "text": "Private remark", "anchor": "Reviewed"}],
                          revisions=[rev("insert", 1, "new"), rev("delete", 2, "gone")])
-    cases.append({"note": "metadata only: the ZIP headers, glossary, web settings and label stay", "input": b64(doc), "params": {"remove": ["metadata"]},
-                  "valid": True, "problems": [], "extension": "docx",
-                  "removed": removed(("/docProps/app.xml", "metadata", 5), ("/docProps/core.xml", "metadata", 3), ("/docProps/custom.xml", "metadata", 1),
-                                     ("/word/settings.xml", "metadata", 1)),
-                  "file": described(parts_of(doc, minus=["/docProps/custom.xml"]), unread)})
-    cases.append({"note": "the sensitivity label, asked for", "input": b64(doc), "params": {"remove": ["labels"]},
-                  "valid": True, "problems": [], "extension": "docx",
-                  "removed": removed(("/docMetadata/LabelInfo.xml", "labels", 1)),
+    meta = (("/docProps/app.xml", "metadata", 5), ("/docProps/core.xml", "metadata", 3), ("/docProps/custom.xml", "metadata", 1),
+            ("/word/settings.xml", "metadata", 1))
+    cases.append({"note": "metadata only: the ZIP headers, glossary, web settings and labels stay", "input": b64(doc), "params": {"remove": ["metadata"]},
+                  "valid": True, "problems": [], "extension": "docx", "removed": removed(*meta),
+                  "file": described(parts_of(doc), unread)})
+    cases.append({"note": "the sensitivity labels, asked for: the LabelInfo part and the label properties go, the other custom property stays",
+                  "input": b64(doc), "params": {"remove": ["labels"]}, "valid": True, "problems": [], "extension": "docx",
+                  "removed": removed(("/docMetadata/LabelInfo.xml", "labels", 1), ("/docProps/custom.xml", "labels", 2)),
                   "file": described(parts_of(doc, minus=["/docMetadata/LabelInfo.xml"]), unread)})
+    cases.append({"note": "metadata and labels: no custom property is left, so the part goes",
+                  "input": b64(doc), "params": {"remove": ["metadata", "labels"]}, "valid": True, "problems": [], "extension": "docx",
+                  "removed": removed(*meta, ("/docMetadata/LabelInfo.xml", "labels", 1), ("/docProps/custom.xml", "labels", 2)),
+                  "file": described(parts_of(doc, minus=["/docMetadata/LabelInfo.xml", "/docProps/custom.xml"]), unread)})
     main = sheet('<row r="1">' + c("A1", "9", f="Lookup!A1") + c("B1", "1") + c("C1", "2") + '</row><row r="2" hidden="1">' + c("A2", "3") + '</row>',
                  before='<cols><col min="3" max="3" hidden="1"/></cols>', after='<pageSetup r:id="rPrint"/><legacyDrawing r:id="rVml"/>')
     comments = DECL + f'<comments xmlns="{S}"><authors><author>Ana</author></authors><commentList><comment ref="B1" authorId="0"><text><t>why?</t></text></comment></commentList></comments>'
