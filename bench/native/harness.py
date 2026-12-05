@@ -1,6 +1,7 @@
 """Native benchmark loop for devkit v0.12.0 gearbench (bench/native.yaml): prints "value <ns> <cpu-ns> <B>" per
 sample, "mem <bytes>" when GEARBENCH_MEM=1 and "cases <passed>/<total>"; time and allocations are over the cases passed
-(all cases when none pass). Allocations come from tracemalloc."""
+(all cases when none pass). Allocations come from tracemalloc. A write part's run returns the written package's bytes
+under "file"; main reads them back with the given reader only to check, outside the timed calls."""
 import base64
 import gc
 import io
@@ -31,10 +32,13 @@ def want(case):
     return {k: v for k, v in case.items() if k not in INPUTS}
 
 
-def described(out, read):
+def described(result, read):
     """A written package as the cases hold it: sorted part names and what the candidate's own reader gives."""
+    if read is None or not isinstance(result, dict) or not isinstance(result.get("file"), bytes):
+        return result
+    out = result["file"]
     names = sorted("/" + n for n in zipfile.ZipFile(io.BytesIO(out)).namelist())
-    return {"parts": names, "read": read(out)}
+    return {**result, "file": {"parts": names, "read": read(out)}}
 
 
 def safe(run, case):
@@ -44,7 +48,7 @@ def safe(run, case):
         return None
 
 
-def main(name, run, setup=lambda: None):
+def main(name, run, setup=lambda: None, read=None):
     mem = os.environ.get("GEARBENCH_MEM") == "1"
     if mem:
         tracemalloc.start()
@@ -60,7 +64,7 @@ def main(name, run, setup=lambda: None):
         print(f"mem {tracemalloc.get_traced_memory()[0] - before}")
         tracemalloc.stop()
         cases = load(name)
-    passed = [i for i, c in enumerate(cases) if safe(run, c) == want(c)]
+    passed = [i for i, c in enumerate(cases) if safe(lambda c: described(run(c), read), c) == want(c)]
     passing = [cases[i] for i in passed]
     print(f"cases {len(passing)}/{len(cases)}")
     print("passed " + ",".join(map(str, passed)), file=sys.stderr)

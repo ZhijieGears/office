@@ -1,6 +1,7 @@
 """docxcompose 2.2.0 on tests/cases/compose-docx.json: Composer.append for parts after the base (a page break or a
 new section added with python-docx 1.2.0 before each, as the request asks) and Composer.insert at the marker
-paragraph, which is then removed. The written file is read back with python_docx.py, the python-docx mapping."""
+paragraph, which is then removed. The written file is read back with python_docx.py, the python-docx mapping, only to check
+(harness.main, outside the timed calls)."""
 import base64
 import io
 import os
@@ -61,8 +62,8 @@ def run(case):
         composer.append(doc)
     out = io.BytesIO()
     composer.save(out)
-    return {"valid": True, "problems": [], "file": harness.described(out.getvalue(), python_docx.read)}
+    return {"valid": True, "problems": [], "file": out.getvalue()}
 
 
 if __name__ == "__main__":
-    harness.main("compose-docx.json", run, setup)
+    harness.main("compose-docx.json", run, setup, python_docx.read)

@@ -105,30 +105,34 @@ func ReadVsdx(c map[string]any) any {
 
 func Accept(c map[string]any) any {
 	r, _ := gear().AcceptRevisions(ctx, requestOf[gen.FilesRequest](c))
-	return described(first(r.Results))
+	return first(r.Results)
 }
 
 func Compose(c map[string]any) any {
 	r, _ := gear().ComposeDocx(ctx, requestOf[gen.ComposeRequest](c))
-	return described(r)
+	return r
 }
 
 func Split(c map[string]any) any {
 	r, _ := gear().SplitDocx(ctx, requestOf[gen.SplitRequest](c))
-	return described(r)
+	return r
 }
 
 func Sanitize(c map[string]any) any {
 	r, _ := gear().Sanitize(ctx, requestOf[gen.SanitizeRequest](c))
-	return described(first(r.Results))
+	return first(r.Results)
 }
 
 func RemoveHidden(c map[string]any) any {
 	r, _ := gear().RemoveHidden(ctx, requestOf[gen.RemoveHiddenRequest](c))
-	return described(first(r.Results))
+	return first(r.Results)
 }
 
-func described(r json.Marshaler) map[string]any {
+func Described(result any) map[string]any {
+	r, ok := result.(json.Marshaler)
+	if !ok {
+		panic("result is not a contract type")
+	}
 	b, err := r.MarshalJSON()
 	if err != nil {
 		panic(err)

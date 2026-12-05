@@ -1,8 +1,9 @@
 //! Native benchmark of stetdoc-core 0.9.6 on tests/cases/accept-revisions.json for devkit v0.12.0 gearbench
 //! (bench/native.yaml): prints "value <ns> <cpu-ns> <B>" per sample, "mem <bytes>" when GEARBENCH_MEM=1 and
 //! "cases <passed>/<total>". Allocations come from a counting global allocator. The revisions are accepted with the
-//! batch operation `accept all` (docs/reference/operations.md of stetdoc 0.9.6); the written file is read back
-//! through stetdoc's own surfaces: the body view for blocks and `inspect("styles")` for style ids.
+//! batch operation `accept all` (docs/reference/operations.md of stetdoc 0.9.6); the written file is read back, only to
+//! check and outside the timed calls, through stetdoc's own surfaces: the body view for blocks and `inspect("styles")`
+//! for style ids.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -213,44 +214,59 @@ fn body(doc: &Document) -> Option<Vec<Value>> {
     Some(blocks)
 }
 
-fn run(case: &Value) -> Value {
+enum Outcome {
+    Done(Value),
+    Saved(usize, Vec<u8>),
+}
+
+fn run(case: &Value) -> Outcome {
+    match accept(case) {
+        Ok(saved) => saved,
+        Err(problem) => Outcome::Done(invalid(problem)),
+    }
+}
+
+fn accept(case: &Value) -> Result<Outcome, &'static str> {
     let Ok(data) = base64::engine::general_purpose::STANDARD
         .decode(case["input"].as_str().unwrap_or_default())
     else {
-        return invalid("not_package");
+        return Err("not_package");
     };
-    let mut doc = match Document::open(data, &OpenOptions::default()) {
-        Ok(d) => d,
-        Err(e) => return invalid(problem_of(&e)),
-    };
+    let mut doc = Document::open(data, &OpenOptions::default()).map_err(|e| problem_of(&e))?;
     let accepted = doc
         .revisions(&RevisionFilter::default())
         .map(|r| r.len())
         .unwrap_or(0);
-    let Ok(batch) = Batch::parse(
+    let batch = Batch::parse(
         &format!("base: {}\n---\n@accept\nall: true\n", doc.base()),
         &Limits::default(),
-    ) else {
-        return invalid("malformed");
-    };
+    )
+    .map_err(|_| "malformed")?;
     if accepted > 0
         && doc
             .edit(Edit::ops(batch, Stamp::new("bench", "2026-01-01T00:00:00")))
             .is_err()
     {
-        return invalid("malformed");
+        return Err("malformed");
     }
-    let Ok(saved) = doc.save() else {
-        return invalid("malformed");
+    let saved = doc.save().map_err(|_| "malformed")?;
+    Ok(Outcome::Saved(accepted, saved.bytes))
+}
+
+/// The outcome as the cases hold it: the written file becomes its sorted part names and what reading it gives.
+fn described(outcome: Outcome) -> Value {
+    let (accepted, bytes) = match outcome {
+        Outcome::Done(v) => return v,
+        Outcome::Saved(accepted, bytes) => (accepted, bytes),
     };
-    let Ok(out) = Document::open(saved.bytes.clone(), &OpenOptions::default()) else {
-        return invalid("malformed");
-    };
-    let mut parts: Vec<String> = match zip::ZipArchive::new(Cursor::new(&saved.bytes)) {
+    let mut parts: Vec<String> = match zip::ZipArchive::new(Cursor::new(&bytes)) {
         Ok(z) => z.file_names().map(|n| format!("/{n}")).collect(),
         Err(_) => return invalid("malformed"),
     };
     parts.sort();
+    let Ok(out) = Document::open(bytes, &OpenOptions::default()) else {
+        return invalid("malformed");
+    };
     let read = json!({"valid": true, "problems": [], "body": body(&out).unwrap_or_default(), "headers": [], "footers": [],
         "footnotes": [], "endnotes": [], "comments": [], "revisions": [], "images": []});
     json!({"valid": true, "problems": [], "accepted": accepted, "file": {"parts": parts, "read": read}})
@@ -288,7 +304,7 @@ fn main() {
         );
     }
     let all = load();
-    let passed: Vec<usize> = (0..all.len()).filter(|&i| run(&all[i]) == want(&all[i])).collect();
+    let passed: Vec<usize> = (0..all.len()).filter(|&i| described(run(&all[i])) == want(&all[i])).collect();
     let cases: Vec<Value> = passed.iter().map(|&i| all[i].clone()).collect();
     println!("cases {}/{}", cases.len(), all.len());
     eprintln!("passed {}", passed.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","));

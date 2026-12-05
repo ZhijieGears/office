@@ -1,6 +1,6 @@
 """docx-revisions 0.1.5 on tests/cases/accept-revisions.json: RevisionDocument.accept_all, the count being the
 tracked changes its paragraphs list before accepting; the written file is read back with python_docx.py, the
-python-docx 1.2.0 mapping."""
+python-docx 1.2.0 mapping, only to check (harness.main, outside the timed calls)."""
 import io
 import os
 import sys
@@ -37,8 +37,8 @@ def run(case):
     doc.accept_all()
     out = io.BytesIO()
     doc.save(out)
-    return {"valid": True, "problems": [], "accepted": accepted, "file": harness.described(out.getvalue(), python_docx.read)}
+    return {"valid": True, "problems": [], "accepted": accepted, "file": out.getvalue()}
 
 
 if __name__ == "__main__":
-    harness.main("accept-revisions.json", run, setup)
+    harness.main("accept-revisions.json", run, setup, python_docx.read)
