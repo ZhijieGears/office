@@ -277,7 +277,6 @@ func casesOverHTTP(t *testing.T, s *httptest.Server, paths map[string]string, fi
 	}
 }
 
-// postBatch sends cases as one request of the batch field and compares each result.
 func postBatch(t *testing.T, s *httptest.Server, path, op, key, field string, keys []string, cases []map[string]any) {
 	t.Helper()
 	req := map[string]any{}
@@ -308,8 +307,6 @@ func postBatch(t *testing.T, s *httptest.Server, path, op, key, field string, ke
 	}
 }
 
-// maxItems reads the contract's maxItems of the batch field in the request body of path, following $ref; without
-// one, a batch holds every case.
 func maxItems(t *testing.T, path, field string) int {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("contract", "openapi.yaml"))
