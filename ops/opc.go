@@ -68,6 +68,7 @@ type Package struct {
 
 	comment   string
 	normalize bool
+	rels      map[string][]Rel
 }
 
 var cfbMagic = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
@@ -249,6 +250,7 @@ func (l *limitedPart) Close() error { return l.rc.Close() }
 
 func (p *Package) Write(name string, b []byte) {
 	key := strings.ToLower(name)
+	p.forgetRels(key)
 	if _, ok := p.byName[key]; !ok {
 		if _, ok := p.edits[key]; !ok || p.removed[key] {
 			p.added = append(p.added, name)
@@ -260,6 +262,7 @@ func (p *Package) Write(name string, b []byte) {
 
 func (p *Package) Remove(name string) {
 	key := strings.ToLower(name)
+	p.forgetRels(key)
 	p.removed[key] = true
 	delete(p.edits, key)
 	p.types.removeOverride(name)
@@ -304,6 +307,9 @@ func (p *Package) Save() ([]byte, error) {
 	p.Write("/[Content_Types].xml", p.types.marshal())
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
+	// One copy buffer for all unchanged members: io.Copy allocated 32 KiB per member, about 20% of the bytes
+	// allocated while accepting revisions (bench/compare, pprof -sample_index=alloc_space).
+	chunk := make([]byte, 32<<10)
 	for _, name := range p.Parts() {
 		key := strings.ToLower(name)
 		if b, ok := p.edits[key]; ok {
@@ -334,7 +340,7 @@ func (p *Package) Save() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := io.Copy(w, r); err != nil {
+		if _, err := io.CopyBuffer(w, r, chunk); err != nil {
 			return nil, err
 		}
 	}
@@ -415,7 +421,31 @@ func relsName(source string) string {
 	return dir + "_rels/" + base + ".rels"
 }
 
+// forgetRels drops the parsed relationships when a relationships part changes.
+func (p *Package) forgetRels(key string) {
+	if strings.HasSuffix(key, ".rels") {
+		p.rels = nil
+	}
+}
+
+// Rels parses a part's relationships once; reading a document asks for the main part's relationships once per
+// kind, which a CPU profile of the readDocx cases showed as about 30% of its time (bench/compare, pprof).
 func (p *Package) Rels(source string) ([]Rel, error) {
+	if r, ok := p.rels[source]; ok {
+		return slices.Clone(r), nil
+	}
+	out, err := p.parseRels(source)
+	if err != nil {
+		return nil, err
+	}
+	if p.rels == nil {
+		p.rels = map[string][]Rel{}
+	}
+	p.rels[source] = out
+	return slices.Clone(out), nil
+}
+
+func (p *Package) parseRels(source string) ([]Rel, error) {
 	name := relsName(source)
 	if !p.Has(name) {
 		return nil, nil
