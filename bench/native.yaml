@@ -8,3 +8,4 @@
 - {part: xlsx 读取, candidate: office_oxide, dir: office_oxide, run: [cargo, run, --release, --quiet]}
 - {part: 接受修订, candidate: stetdoc, dir: stetdoc, run: [cargo, run, --release, --quiet]}
 - {part: vsdx 读取, candidate: MisterDiagram, dir: misterdiagram, run: [cargo, run, --release, --quiet]}
+- {part: xlsx 读取, candidate: umya-spreadsheet, dir: umya, run: [cargo, run, --release, --quiet]}

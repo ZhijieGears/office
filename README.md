@@ -20,7 +20,7 @@
 | `composeDocx` | `/docx/compose` | 把几份文档接在底稿后（分页、分节、直接接）或插到标记段落 |
 | `splitDocx` | `/docx/split` | 按标题、分页符或分节拆开 |
 | `sanitize` | `/sanitize` | 去掉宏、外链、内嵌对象，可选去掉超链接 |
-| `removeHidden` | `/remove-hidden` | 清除元数据、修订、批注、隐藏内容、备注与个人信息 |
+| `removeHidden` | `/remove-hidden` | 清除元数据、修订、批注、隐藏内容、备注与个人信息（含设置部件与 ZIP 头）；要求时删敏感度标签、换随机的跟踪 ID |
 
 文件怎样传、问题怎样报、包的限额（`file_bytes`、`unpacked_bytes`、`parts`、`ratio`，由 gear.yaml 的 `config` 的 `limits` 改）写在契约的 `info.description`；配置的范围在 gear.yaml。
 
@@ -39,7 +39,7 @@
 
 ## 候选与选择
 
-每个部分都选了自己的实现：用 `archive/zip` 与一棵保留原字节的 XML 树写成，用例全过，别的候选不是用例过不全，就是要另起运行时或服务。接受修订、docx 合并与插入片段、清除隐藏信息已发布；其余七个部分还在比（`candidates.yaml` 里状态是进行中），还要测或写明理由的候选与缺的参照写在那里。读数、每个候选没选的理由与五类找到的候选见 `candidates.yaml`。
+每个部分都选了自己的实现：用 `archive/zip` 与一棵保留原字节的 XML 树写成，用例全过，别的候选不是用例过不全，就是要另起运行时或服务。接受修订、docx 合并与插入片段、清除隐藏信息已发布；其余七个部分还在比（`candidates.yaml` 里状态是进行中），还要测或写明理由的候选与缺的参照写在那里。内嵌图片的元数据（EXIF、XMP）停放：等 image 的元数据清除部分发布后，用 gear.yaml 的 `needs` 在进程内调用，不在这里另写。读数、每个候选没选的理由与五类找到的候选见 `candidates.yaml`。
 
 用 devkit 的 `gearbench` 量（用法与 `bench/` 的约定见 devkit 的 README），原始输出在 `bench/results/`。`bench/compare/parts.go` 列出每个部分的用例与 Go 的对比程序跑的候选（还在竞争、有的用例不过的写 `Same: true`），别的语言按原生方式量的候选列在 `bench/native.yaml`。
 

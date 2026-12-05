@@ -191,3 +191,9 @@ func describe(file string) map[string]any {
 	}
 	return map[string]any{"parts": parts, "read": got}
 }
+
+// SanitizedFile is the cleaned file of a sanitize case, in base64, for the check with oletools 0.60.2 (bench/oletools).
+func SanitizedFile(c map[string]any) string {
+	r, _ := gear().Sanitize(ctx, requestOf[gen.SanitizeRequest](c))
+	return first(r.Results).File.Value
+}

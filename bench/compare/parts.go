@@ -11,6 +11,7 @@ import (
 
 	"github.com/ZhijieGears/office/bench/excelize"
 	"github.com/ZhijieGears/office/bench/own"
+	"github.com/ZhijieGears/office/bench/vsdxgo"
 )
 
 const Own = "自己写"
@@ -50,7 +51,10 @@ var Parts = []Part{
 	{Name: "接受修订", File: "accept-revisions.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.Accept}}},
 	{Name: "docx 合并与插入片段", File: "compose-docx.json", Input: requestInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.Compose}}},
 	{Name: "docx 拆分", File: "split-docx.json", Input: requestInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.Split}}},
-	{Name: "vsdx 读取", File: "read-vsdx.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.ReadVsdx}}},
+	{Name: "vsdx 读取", File: "read-vsdx.json", Input: batchInput, Candidates: []Candidate{
+		{Name: Own, Footprint: "own", Run: own.ReadVsdx},
+		{Name: "wijnberg-net/vsdx-go", Footprint: "vsdxgo", Run: vsdxgo.ReadVsdx, Same: true},
+	}},
 	{Name: "消毒", File: "sanitize.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.Sanitize}}},
 	{Name: "清除隐藏信息", File: "remove-hidden.json", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own", Run: own.RemoveHidden}}},
 }

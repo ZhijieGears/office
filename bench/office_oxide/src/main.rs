@@ -300,9 +300,11 @@ fn main() {
             LIVE.load(Ordering::Relaxed).saturating_sub(before)
         );
     }
-    let cases = load();
-    let passed = cases.iter().filter(|c| run(c) == want(c)).count();
-    println!("cases {passed}/{}", cases.len());
+    let all = load();
+    let cases: Vec<Value> = all.iter().filter(|c| run(c) == want(c)).cloned().collect();
+    println!("cases {}/{}", cases.len(), all.len());
+    // Timed over the cases passed, as gearbench's same-case readings are (devkit v0.12.2 README); all when none pass.
+    let cases = if cases.is_empty() { all } else { cases };
     let a0 = ALLOCATED.load(Ordering::Relaxed);
     for c in &cases {
         std::hint::black_box(run(c));

@@ -8,10 +8,12 @@ require (
 	github.com/ZhijieGears/devkit/go v0.12.0
 	github.com/ZhijieGears/gearkit/go v0.4.2
 	github.com/ZhijieGears/office v0.0.0
+	github.com/wijnberg-net/vsdx-go v1.2.0
 	github.com/xuri/excelize/v2 v2.11.1
 )
 
 require (
+	github.com/beevik/etree v1.4.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.13.3 // indirect
 	github.com/fatih/color v1.19.0 // indirect

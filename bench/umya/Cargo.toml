@@ -1,0 +1,13 @@
+[package]
+name = "office-umya"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+umya-spreadsheet = "=3.1.1"
+serde_json = "1"
+base64 = "0.22"
+
+[profile.release]
+debug = false

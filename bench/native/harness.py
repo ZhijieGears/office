@@ -1,5 +1,6 @@
 """Native benchmark loop for devkit v0.12.0 gearbench (bench/native.yaml): prints "value <ns> <cpu-ns> <B>" per
-sample, "mem <bytes>" when GEARBENCH_MEM=1 and "cases <passed>/<total>". Allocations come from tracemalloc."""
+sample, "mem <bytes>" when GEARBENCH_MEM=1 and "cases <passed>/<total>"; time and allocations are over the cases passed
+(all cases when none pass). Allocations come from tracemalloc."""
 import base64
 import gc
 import io
@@ -58,7 +59,10 @@ def main(name, run, setup=lambda: None):
         print(f"mem {tracemalloc.get_traced_memory()[0] - before}")
         tracemalloc.stop()
         cases = load(name)
-    print(f"cases {sum(safe(run, c) == want(c) for c in cases)}/{len(cases)}")
+    passing = [c for c in cases if safe(run, c) == want(c)]
+    print(f"cases {len(passing)}/{len(cases)}")
+    # Timed over the cases the candidate passes, as gearbench's same-case readings are (devkit v0.12.2 README).
+    cases = passing or cases
     tracemalloc.start()
     allocated = 0
     for c in cases:
