@@ -421,7 +421,6 @@ func relsName(source string) string {
 	return dir + "_rels/" + base + ".rels"
 }
 
-// forgetRels drops the parsed relationships when a relationships part changes.
 func (p *Package) forgetRels(key string) {
 	if strings.HasSuffix(key, ".rels") {
 		p.rels = nil

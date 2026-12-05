@@ -1,4 +1,4 @@
-# native candidates' passed cases (stderr 'passed', GEARBENCH_COUNT=1), commit 958a7eb + uncommitted harness change
+# native candidates' passed cases (stderr 'passed', GEARBENCH_COUNT=1), commit 958a7eb; bench/subset times our own on these indexes in round-1.txt and round-2.txt (commit c54a6c9)
 docx 读取 | python-docx | ['cases 7/21'] | ['passed 1,8,9,10,16,17,20'] 0
 xlsx 读取 | openpyxl | ['cases 3/17'] | ['passed 7,13,14'] 0
 xlsx 读取 | calamine | ['cases 2/17'] | ['passed 7,13'] 0
