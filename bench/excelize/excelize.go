@@ -1,6 +1,7 @@
 package excelize
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/base64"
 	"errors"
@@ -15,6 +16,7 @@ type cell struct {
 	Type    string `json:"type"`
 	Value   string `json:"value,omitempty"`
 	Formula string `json:"formula,omitempty"`
+	Date    string `json:"date,omitempty"`
 }
 
 type row struct {
@@ -51,6 +53,24 @@ type result struct {
 
 func invalid(p string) map[string]any { return map[string]any{"valid": false, "problems": []string{p}} }
 
+// unpackedBytes is the Gear's default limit on the unpacked parts (contract/openapi.yaml info.description),
+// given to excelize v2.11.1 as UnzipSizeLimit so both refuse the same declared sizes.
+const unpackedBytes = 256 << 20
+
+func problemOf(err error) string {
+	switch {
+	case errors.Is(err, zip.ErrFormat):
+		return "not_package"
+	case errors.Is(err, excelize.ErrWorkbookFileFormat):
+		return "legacy"
+	case strings.Contains(err.Error(), "unzip size exceeds"):
+		return "too_large"
+	case strings.Contains(err.Error(), "expected element type <workbook>"):
+		return "kind"
+	}
+	return "malformed"
+}
+
 // ReadXlsx reads a case's workbook with excelize v2.11.1 into the contract's result: what excelize gives through
 // its API (GetSheetList, GetSheetVisible, Rows, GetCellType, GetCellFormula, GetMergeCells, GetRowVisible,
 // GetColVisible, GetDefinedName, GetWorkbookProps); its errors become not_package or malformed.
@@ -60,12 +80,9 @@ func ReadXlsx(c map[string]any) any {
 	if err != nil {
 		return invalid("not_package")
 	}
-	f, err := excelize.OpenReader(bytes.NewReader(data))
+	f, err := excelize.OpenReader(bytes.NewReader(data), excelize.Options{UnzipSizeLimit: unpackedBytes})
 	if err != nil {
-		if errors.Is(err, excelize.ErrWorkbookFileFormat) {
-			return invalid("not_package")
-		}
-		return invalid("malformed")
+		return invalid(problemOf(err))
 	}
 	defer func() { _ = f.Close() }()
 	params, _ := c["params"].(map[string]any)
@@ -102,7 +119,7 @@ func ReadXlsx(c map[string]any) any {
 		if only != nil && !only[name] {
 			continue
 		}
-		sh, err := readSheet(f, name, first, count, formulas)
+		sh, err := readSheet(f, name, first, count, formulas, res.Date1904)
 		if err != nil {
 			return invalid("malformed")
 		}
@@ -118,7 +135,7 @@ func ReadXlsx(c map[string]any) any {
 	return res
 }
 
-func readSheet(f *excelize.File, name string, first, count int, formulas bool) (sheet, error) {
+func readSheet(f *excelize.File, name string, first, count int, formulas, date1904 bool) (sheet, error) {
 	sh := sheet{Name: name, State: "visible", Kind: "worksheet", Merged: []string{}, Rows: []row{}}
 	if v, err := f.GetSheetVisible(name); err != nil {
 		return sh, err
@@ -127,7 +144,14 @@ func readSheet(f *excelize.File, name string, first, count int, formulas bool) (
 	}
 	merged, err := f.GetMergeCells(name, true)
 	if err != nil {
+		if strings.Contains(err.Error(), "is not a worksheet") {
+			sh.Kind = "chartsheet"
+			return sh, nil
+		}
 		return sh, err
+	}
+	if d, err := f.GetSheetDimension(name); err == nil && strings.Contains(d, ":") {
+		sh.Dimension = d
 	}
 	for _, m := range merged {
 		sh.Merged = append(sh.Merged, m.GetStartAxis()+":"+m.GetEndAxis())
@@ -138,6 +162,10 @@ func readSheet(f *excelize.File, name string, first, count int, formulas bool) (
 	}
 	defer func() { _ = rows.Close() }()
 	maxCol := 0
+	if sh.Dimension != "" {
+		_, last, _ := strings.Cut(sh.Dimension, ":")
+		maxCol, _, _ = excelize.CellNameToCoordinates(last)
+	}
 	for n := 1; rows.Next(); n++ {
 		if count > 0 && n >= first+count {
 			sh.More = true
@@ -165,19 +193,89 @@ func readSheet(f *excelize.File, name string, first, count int, formulas bool) (
 			if v == "" && fm == "" {
 				continue
 			}
-			r.Cells = append(r.Cells, cell{Ref: ref, Type: typeOf(t, v), Value: v, Formula: fm})
+			c := cell{Ref: ref, Type: typeOf(t, v), Value: v, Formula: fm}
+			if c.Type == "number" {
+				c.Date = dateOf(f, name, ref, v, date1904)
+			}
+			r.Cells = append(r.Cells, c)
 		}
 		if len(r.Cells) > 0 || r.Hidden {
 			sh.Rows = append(sh.Rows, r)
 		}
 	}
-	for i := 1; i <= maxCol; i++ {
-		col, _ := excelize.ColumnNumberToName(i)
-		if v, err := f.GetColVisible(name, col); err == nil && !v {
-			sh.HiddenColumns = append(sh.HiddenColumns, col+":"+col)
+	start := 0
+	for i := 1; i <= maxCol+1; i++ {
+		hidden := false
+		if i <= maxCol {
+			col, _ := excelize.ColumnNumberToName(i)
+			v, err := f.GetColVisible(name, col)
+			hidden = err == nil && !v
+		}
+		switch {
+		case hidden && start == 0:
+			start = i
+		case !hidden && start != 0:
+			a, _ := excelize.ColumnNumberToName(start)
+			b, _ := excelize.ColumnNumberToName(i - 1)
+			sh.HiddenColumns = append(sh.HiddenColumns, a+":"+b)
+			start = 0
 		}
 	}
 	return sh, nil
+}
+
+// dateOf gives the date of a number whose format is a date or time format: the built-in ids of ECMA-376 Part 1,
+// 18.8.30 (14 to 22, 45 to 47) or a custom code with y, d, h or s outside quotes, through excelize v2.11.1's
+// GetCellStyle, GetStyle and ExcelDateToTime.
+func dateOf(f *excelize.File, sheet, ref, v string, date1904 bool) string {
+	id, err := f.GetCellStyle(sheet, ref)
+	if err != nil {
+		return ""
+	}
+	st, err := f.GetStyle(id)
+	if err != nil {
+		return ""
+	}
+	date, tm := false, false
+	switch n := st.NumFmt; {
+	case n >= 14 && n <= 17:
+		date = true
+	case n >= 18 && n <= 21, n >= 45 && n <= 47:
+		tm = true
+	case n == 22:
+		date, tm = true, true
+	case st.CustomNumFmt != nil:
+		code, quoted := *st.CustomNumFmt, false
+		for _, r := range code {
+			switch {
+			case r == '"':
+				quoted = !quoted
+			case quoted:
+			case strings.ContainsRune("yYdD", r):
+				date = true
+			case strings.ContainsRune("hHsS", r):
+				tm = true
+			}
+		}
+	}
+	if !date && !tm {
+		return ""
+	}
+	x, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return ""
+	}
+	t, err := excelize.ExcelDateToTime(x, date1904)
+	if err != nil {
+		return ""
+	}
+	switch {
+	case tm && !date && x < 1:
+		return t.Format("15:04:05")
+	case date && !tm && x == float64(int64(x)):
+		return t.Format("2006-01-02")
+	}
+	return t.Format("2006-01-02T15:04:05")
 }
 
 func typeOf(t excelize.CellType, v string) string {

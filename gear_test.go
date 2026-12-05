@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	gearkit "github.com/ZhijieGears/gearkit/go"
 	"github.com/ZhijieGears/gearkit/go/datapack"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/ZhijieGears/office/ops"
 )
@@ -252,7 +254,7 @@ func casesOverHTTP(t *testing.T, s *httptest.Server, paths map[string]string, fi
 				delete(want, "request")
 				delete(want, "note")
 				if !reflect.DeepEqual(got, want) {
-					t.Errorf("%s %s:\n got  %v\n want %v", f.Operation, c["note"], got, want)
+					t.Errorf("%s %v:\n got  %v\n want %v", f.Operation, c["note"], got, want)
 				}
 			}
 			continue
@@ -266,17 +268,17 @@ func casesOverHTTP(t *testing.T, s *httptest.Server, paths map[string]string, fi
 			}
 			batches[string(key)] = append(batches[string(key)], c)
 		}
+		limit := maxItems(t, paths[f.Operation], in.field)
 		for _, key := range order {
-			for chunk := range slices.Chunk(batches[key], maxFiles) {
-				postBatch(t, s, paths[f.Operation], f.Operation, in.field, in.item, key, chunk)
+			for cases := range slices.Chunk(batches[key], limit) {
+				postBatch(t, s, paths[f.Operation], f.Operation, key, in.field, in.item, cases)
 			}
 		}
 	}
 }
 
-const maxFiles = 10
-
-func postBatch(t *testing.T, s *httptest.Server, path, operation, field string, keys []string, key string, cases []map[string]any) {
+// postBatch sends cases as one request of the batch field and compares each result.
+func postBatch(t *testing.T, s *httptest.Server, path, op, key, field string, keys []string, cases []map[string]any) {
 	t.Helper()
 	req := map[string]any{}
 	if p, ok := cases[0]["params"].(map[string]any); ok {
@@ -289,21 +291,55 @@ func postBatch(t *testing.T, s *httptest.Server, path, operation, field string, 
 	req[field] = items
 	code, _, body := post(t, s.URL+path, req)
 	if code != http.StatusOK {
-		t.Fatalf("%s: status %d %s", operation, code, body)
+		t.Fatalf("%s: status %d %s", op, code, body)
 	}
 	var got struct{ Results []map[string]any }
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
 	if len(got.Results) != len(cases) {
-		t.Fatalf("%s %s: %d results for %d cases", operation, key, len(got.Results), len(cases))
+		t.Fatalf("%s %s: %d results for %d cases", op, key, len(got.Results), len(cases))
 	}
 	for i, c := range cases {
 		described(t, got.Results[i])
 		if want := results(c, keys); !reflect.DeepEqual(got.Results[i], want) {
-			t.Errorf("%s %s %v:\n got  %v\n want %v", operation, c["note"], c["params"], got.Results[i], want)
+			t.Errorf("%s %v %v %v:\n got  %v\n want %v", op, c["note"], item(c, keys), c["params"], got.Results[i], want)
 		}
 	}
+}
+
+// maxItems reads the contract's maxItems of the batch field in the request body of path, following $ref; without
+// one, a batch holds every case.
+func maxItems(t *testing.T, path, field string) int {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("contract", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	at := func(v any, keys ...string) any {
+		for _, k := range keys {
+			m, _ := v.(map[string]any)
+			v = m[k]
+			if r, _ := v.(map[string]any); r != nil {
+				if ref, ok := r["$ref"].(string); ok {
+					v = doc
+					for _, part := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
+						v = v.(map[string]any)[part]
+					}
+				}
+			}
+		}
+		return v
+	}
+	n, ok := at(doc, "paths", path, "post", "requestBody", "content", "application/json", "schema", "properties", field, "maxItems").(int)
+	if !ok {
+		return math.MaxInt
+	}
+	return n
 }
 
 var rejected = []struct {
