@@ -177,6 +177,7 @@ const (
 	NsR     = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 	NsA     = "http://schemas.openxmlformats.org/drawingml/2006/main"
 	NsP     = "http://schemas.openxmlformats.org/presentationml/2006/main"
+	NsP14   = "http://schemas.microsoft.com/office/powerpoint/2010/main"
 	NsS     = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 	NsWP    = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 	NsV     = "urn:schemas-microsoft-com:vml"

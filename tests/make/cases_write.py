@@ -155,7 +155,30 @@ def split_cases(write):
 
 
 def removed(*items):
-    return [{"kind": k, "part": p, "count": n} for p, k, n in items]
+    """(part, kind, count) items in the order the Gear lists them: by part, then kind."""
+    return [{"kind": k, "part": p, "count": n} for p, k, n in sorted(items)]
+
+
+def stamped(data):
+    """The package with a member time, a member comment, an extended-timestamp extra field (APPNOTE.TXT 4.5.3,
+    header ID 0x5455) and an archive comment, the ZIP header metadata removeHidden's personal kind removes."""
+    src = zipfile.ZipFile(BytesIO(data))
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for i, info in enumerate(src.infolist()):
+            if i == 1:
+                info.date_time = (2026, 3, 4, 5, 6, 8)
+                info.comment = b"edited by Ana"
+                info.extra = b"\x55\x54\x05\x00\x01\x00\x00\x00\x00"
+            z.writestr(info, src.read(info.filename), zipfile.ZIP_DEFLATED)
+        z.comment = b"Ana's laptop"
+    return buf.getvalue()
+
+
+def headers(parts):
+    """The personal entry for the ZIP headers: every member Python's zipfile writes records its creating system
+    (create_system 3 off Windows), plus the archive comment stamped adds."""
+    return ("/", "personal", len(parts) + 1)
 
 
 def sanitize_cases(write):
@@ -250,53 +273,100 @@ def hidden_cases(write):
             wp(runs='<w:commentRangeStart w:id="0"/>' + run("Reviewed") + '<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>'))
     # A session ID recorded as an element of a style (ECMA-376 Part 1, 17.7.4.14 rsid), as mat2 0.15.0 strips it.
     styles = STYLES.replace('<w:name w:val="Secret"/>', '<w:name w:val="Secret"/><w:rsid w:val="00C3"/>')
-    doc = docx(body, styles=styles, core=core, app=app, custom=custom, settings=settings,
-               comments=DECL + f'<w:comments {WORD_NS}><w:comment w:id="0" w:author="Ana">{wp("Private remark")}</w:comment></w:comments>')
+    # A glossary document with its own styles (ECMA-376 Part 1, 17.12), web settings, and a sensitivity label part
+    # ([MS-OI29500] 3.4.1.5), which goes only when asked for.
+    glossary = DECL + f'<w:glossaryDocument {WORD_NS}><w:docParts><w:docPart><w:docPartPr><w:name w:val="Signature"/></w:docPartPr>' \
+        f'<w:docPartBody>{wp("Ana, Head of Legal")}</w:docPartBody></w:docPart></w:docParts></w:glossaryDocument>'
+    label = DECL + '<clbl:labelList xmlns:clbl="http://schemas.microsoft.com/office/2020/mipLabelMetadata"><clbl:label id="{11111111-2222-3333-4444-555555555555}" enabled="1" method="Standard" siteId="{66666666-7777-8888-9999-000000000000}" removed="0"/></clbl:labelList>'
+    doc = stamped(docx(body, styles=styles, core=core, app=app, custom=custom, settings=settings,
+                       comments=DECL + f'<w:comments {WORD_NS}><w:comment w:id="0" w:author="Ana">{wp("Private remark")}</w:comment></w:comments>',
+                       doc_rels=[("rGloss", RT + "glossaryDocument", "glossary/document.xml"), ("rWeb", RT + "webSettings", "webSettings.xml")],
+                       root_rels=[("rLabel", "http://schemas.microsoft.com/office/2020/02/relationships/classificationlabels", "docMetadata/LabelInfo.xml")],
+                       extra=[("word/glossary/document.xml", glossary, OX + "wordprocessingml.document.glossary+xml"),
+                              ("word/glossary/_rels/document.xml.rels", rels([("rS", RT + "styles", "styles.xml")]), None),
+                              ("word/glossary/styles.xml", STYLES, OX + "wordprocessingml.styles+xml"),
+                              ("word/webSettings.xml", DECL + f'<w:webSettings {WORD_NS}><w:optimizeForBrowser/></w:webSettings>', OX + "wordprocessingml.webSettings+xml"),
+                              ("docMetadata/LabelInfo.xml", label, None)]))
     clean = docx_result([para("Visible"), para("Styled"), para("Old new"), para("Reviewed")])
-    cases = [{"note": "a Word document with document properties, custom properties, document variables, session IDs, tracked changes, a comment and hidden text",
+    word_parts = parts_of(doc, minus=["/docProps/custom.xml", "/word/comments.xml", "/word/glossary/document.xml",
+                                      "/word/glossary/_rels/document.xml.rels", "/word/glossary/styles.xml", "/word/webSettings.xml"])
+    cases = [{"note": "a Word document with document properties, custom properties, document variables, session IDs, tracked changes, a comment, hidden text, "
+                      "a glossary document, web settings, a sensitivity label and ZIP headers with a time, comments and an extra field: the label stays",
               "input": b64(doc), "params": {}, "valid": True, "problems": [], "extension": "docx",
               "removed": removed(("/docProps/app.xml", "metadata", 5), ("/docProps/core.xml", "metadata", 3), ("/docProps/custom.xml", "metadata", 1),
                                  ("/word/comments.xml", "comments", 1), ("/word/document.xml", "comments", 1), ("/word/document.xml", "hidden", 2),
                                  ("/word/document.xml", "personal", 3), ("/word/document.xml", "revisions", 2),
                                  ("/word/settings.xml", "metadata", 1), ("/word/settings.xml", "personal", 2),
-                                 ("/word/styles.xml", "personal", 1)),
-              "file": described(parts_of(doc, minus=["/docProps/custom.xml", "/word/comments.xml"]), clean)}]
-    cases.append({"note": "metadata only", "input": b64(doc), "params": {"remove": ["metadata"]}, "valid": True, "problems": [], "extension": "docx",
+                                 ("/word/styles.xml", "personal", 1), ("/word/glossary/document.xml", "hidden", 1),
+                                 ("/word/webSettings.xml", "personal", 1), headers(word_parts)),
+              "file": described(word_parts, clean)}]
+    unread = docx_result([para("Visible secret"), para("Styled hidden"), para("Old new"), para("Reviewed", comments=["0"])],
+                         comments=[{"id": "0", "author": "Ana", "text": "Private remark", "anchor": "Reviewed"}],
+                         revisions=[rev("insert", 1, "new"), rev("delete", 2, "gone")])
+    cases.append({"note": "metadata only: the ZIP headers, glossary, web settings and label stay", "input": b64(doc), "params": {"remove": ["metadata"]},
+                  "valid": True, "problems": [], "extension": "docx",
                   "removed": removed(("/docProps/app.xml", "metadata", 5), ("/docProps/core.xml", "metadata", 3), ("/docProps/custom.xml", "metadata", 1),
                                      ("/word/settings.xml", "metadata", 1)),
-                  "file": described(parts_of(doc, minus=["/docProps/custom.xml"]), docx_result(
-                      [para("Visible secret"), para("Styled hidden"), para("Old new"), para("Reviewed", comments=["0"])],
-                      comments=[{"id": "0", "author": "Ana", "text": "Private remark", "anchor": "Reviewed"}],
-                      revisions=[rev("insert", 1, "new"), rev("delete", 2, "gone")]))})
+                  "file": described(parts_of(doc, minus=["/docProps/custom.xml"]), unread)})
+    cases.append({"note": "the sensitivity label, asked for", "input": b64(doc), "params": {"remove": ["labels"]},
+                  "valid": True, "problems": [], "extension": "docx",
+                  "removed": removed(("/docMetadata/LabelInfo.xml", "labels", 1)),
+                  "file": described(parts_of(doc, minus=["/docMetadata/LabelInfo.xml"]), unread)})
     main = sheet('<row r="1">' + c("A1", "9", f="Lookup!A1") + c("B1", "1") + c("C1", "2") + '</row><row r="2" hidden="1">' + c("A2", "3") + '</row>',
-                 before='<cols><col min="3" max="3" hidden="1"/></cols>', after='<legacyDrawing r:id="rVml"/>')
+                 before='<cols><col min="3" max="3" hidden="1"/></cols>', after='<pageSetup r:id="rPrint"/><legacyDrawing r:id="rVml"/>')
     comments = DECL + f'<comments xmlns="{S}"><authors><author>Ana</author></authors><commentList><comment ref="B1" authorId="0"><text><t>why?</t></text></comment></commentList></comments>'
     book = xlsx([("Main", main, "", "worksheet"), ("Lookup", sheet('<row r="1">' + c("A1", "9") + '</row>'), "hidden", "worksheet")],
-                sheet_rels={1: [("rCom", RT + "comments", "../comments1.xml"), ("rVml", RT + "vmlDrawing", "../drawings/vmlDrawing1.vml")]},
+                sheet_rels={1: [("rCom", RT + "comments", "../comments1.xml"), ("rVml", RT + "vmlDrawing", "../drawings/vmlDrawing1.vml"),
+                                ("rPrint", RT + "printerSettings", "../printerSettings/printerSettings1.bin")]},
                 extra=[("xl/comments1.xml", comments, OX + "spreadsheetml.comments+xml"),
+                       ("xl/printerSettings/printerSettings1.bin", b"\\\\PRN-ANA\\Floor 3" + bytes(32), OX + "spreadsheetml.printerSettings"),
                        ("xl/drawings/vmlDrawing1.vml", '<xml xmlns:v="urn:schemas-microsoft-com:vml"/>', "application/vnd.openxmlformats-officedocument.vmlDrawing")])
-    cases.append({"note": "a workbook with a hidden sheet a formula points into, a hidden row, a hidden column and a note",
+    book = stamped(book)
+    book_parts = parts_of(book, minus=["/xl/comments1.xml", "/xl/drawings/vmlDrawing1.vml", "/xl/worksheets/sheet2.xml", "/xl/worksheets/_rels/sheet1.xml.rels",
+                                       "/xl/printerSettings/printerSettings1.bin"])
+    cases.append({"note": "a workbook with a hidden sheet a formula points into, a hidden row, a hidden column, a note and printer settings",
                   "input": b64(book), "params": {}, "valid": True, "problems": [], "extension": "xlsx",
                   "removed": removed(("/xl/comments1.xml", "comments", 1), ("/xl/drawings/vmlDrawing1.vml", "comments", 1), ("/xl/workbook.xml", "hidden", 1),
-                                     ("/xl/worksheets/sheet1.xml", "hidden", 3), ("/xl/worksheets/sheet2.xml", "hidden", 1)),
-                  "file": described(parts_of(book, minus=["/xl/comments1.xml", "/xl/drawings/vmlDrawing1.vml", "/xl/worksheets/sheet2.xml", "/xl/worksheets/_rels/sheet1.xml.rels"]),
+                                     ("/xl/worksheets/sheet1.xml", "hidden", 3), ("/xl/worksheets/sheet2.xml", "hidden", 1),
+                                     ("/xl/printerSettings/printerSettings1.bin", "personal", 1), headers(book_parts)),
+                  "file": described(book_parts,
                                     {"valid": True, "problems": [], "date1904": False, "sheets": [{"name": "Main", "state": "visible", "kind": "worksheet", "merged": [],
                                      "hidden_columns": ["C:C"], "rows": [{"row": 1, "cells": [xc("A1", "number", "9"), xc("B1", "number", "1")]},
                                                                          {"row": 2, "hidden": True, "cells": []}], "more": False}], "defined_names": []})})
+    # Tags on the presentation, view and presentation properties, a section list that names both slides ([MS-PPTX]
+    # p14:sectionLst) and a slide creation ID ([MS-PPTX] p14:creationId).
+    p14 = 'xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"'
+    creation = f'<p:extLst><p:ext uri="{{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}}"><p14:creationId {p14} val="1234567"/></p:ext></p:extLst>'
+    sections = (f'<p:custDataLst><p:tags r:id="rTags"/></p:custDataLst><p:extLst><p:ext uri="{{521415D9-36F7-43E2-AB2F-B90AF26B5E84}}">'
+                f'<p14:sectionLst {p14}><p14:section name="All" id="{{AAAAAAAA-0000-0000-0000-000000000001}}"><p14:sldIdLst>'
+                '<p14:sldId id="256"/><p14:sldId id="257"/></p14:sldIdLst></p14:section></p14:sectionLst></p:ext></p:extLst>')
     deck = pptx([{"xml": sp(2, "Title 1", [("Public", 0)], "title"), "notes": ["Speaker only"],
-                  "rels": [("rCm", RT + "comments", "../comments/comment1.xml")]},
-                 {"xml": sp(2, "Title 1", [("Hidden", 0)], "title"), "show": False}],
-                pres_rels=[("rAuth", RT + "commentAuthors", "commentAuthors.xml")],
-                extra=[("ppt/commentAuthors.xml", DECL + f'<p:cmAuthorLst {PRES_NS}><p:cmAuthor id="0" name="Ana" initials="A" lastIdx="1" clrIdx="0"/></p:cmAuthorLst>', OX + "presentationml.commentAuthors+xml"),
+                  "rels": [("rCm", RT + "comments", "../comments/comment1.xml")], "tail": creation},
+                 {"xml": sp(2, "Title 1", [("Hidden", 0)], "title"), "show": False, "tail": creation.replace("1234567", "7654321")}],
+                pres_rels=[("rAuth", RT + "commentAuthors", "commentAuthors.xml"), ("rTags", RT + "tags", "tags/tag1.xml"),
+                           ("rView", RT + "viewProps", "viewProps.xml"), ("rProps", RT + "presProps", "presProps.xml")],
+                pres_extra=sections,
+                extra=[("ppt/tags/tag1.xml", DECL + f'<p:tagLst {PRES_NS}><p:tag name="CRM_CASE" val="ACME-4711"/></p:tagLst>', OX + "presentationml.tags+xml"),
+                       ("ppt/viewProps.xml", DECL + f'<p:viewPr {PRES_NS} lastView="sldView"><p:gridSpacing cx="76200" cy="76200"/></p:viewPr>', OX + "presentationml.viewProps+xml"),
+                       ("ppt/presProps.xml", DECL + f'<p:presentationPr {PRES_NS}><p:showPr showNarration="1"/><p:clrMru><a:srgbClr val="FF0000"/></p:clrMru></p:presentationPr>',
+                        OX + "presentationml.presProps+xml"),("ppt/commentAuthors.xml", DECL + f'<p:cmAuthorLst {PRES_NS}><p:cmAuthor id="0" name="Ana" initials="A" lastIdx="1" clrIdx="0"/></p:cmAuthorLst>', OX + "presentationml.commentAuthors+xml"),
                        ("ppt/comments/comment1.xml", DECL + f'<p:cmLst {PRES_NS}><p:cm authorId="0" idx="1"><p:pos x="0" y="0"/><p:text>Fix</p:text></p:cm></p:cmLst>', OX + "presentationml.comments+xml")])
-    cases.append({"note": "a presentation with a hidden slide, speaker notes, comments and comment authors",
+    deck = stamped(deck)
+    deck_parts = parts_of(deck, minus=["/ppt/commentAuthors.xml", "/ppt/comments/comment1.xml", "/ppt/notesSlides/notesSlide1.xml",
+                                       "/ppt/notesSlides/_rels/notesSlide1.xml.rels", "/ppt/slides/slide2.xml", "/ppt/slides/_rels/slide2.xml.rels",
+                                       "/ppt/tags/tag1.xml", "/ppt/viewProps.xml"])
+    deck_removed = removed(("/ppt/commentAuthors.xml", "comments", 1), ("/ppt/comments/comment1.xml", "comments", 1),
+                           ("/ppt/notesSlides/notesSlide1.xml", "notes", 1), ("/ppt/slides/slide2.xml", "hidden", 1),
+                           ("/ppt/tags/tag1.xml", "metadata", 1), ("/ppt/viewProps.xml", "personal", 1), ("/ppt/presProps.xml", "personal", 2),
+                           headers(deck_parts))
+    deck_read = {"valid": True, "problems": [], "slides": [{"number": 1, "hidden": False, "layout": "Title and Content", "title": "Public",
+                 "shapes": [{"name": "Title 1", "placeholder": "title", "paragraphs": [{"text": "Public", "level": 0}]}], "notes": []}], "images": []}
+    cases.append({"note": "a presentation with a hidden slide in a section, speaker notes, comments and comment authors, tags, view and presentation properties",
                   "input": b64(deck), "params": {}, "valid": True, "problems": [], "extension": "pptx",
-                  "removed": removed(("/ppt/commentAuthors.xml", "comments", 1), ("/ppt/comments/comment1.xml", "comments", 1),
-                                     ("/ppt/notesSlides/notesSlide1.xml", "notes", 1), ("/ppt/slides/slide2.xml", "hidden", 1)),
-                  "file": described(parts_of(deck, minus=["/ppt/commentAuthors.xml", "/ppt/comments/comment1.xml", "/ppt/notesSlides/notesSlide1.xml",
-                                                          "/ppt/notesSlides/_rels/notesSlide1.xml.rels", "/ppt/slides/slide2.xml", "/ppt/slides/_rels/slide2.xml.rels"]),
-                                    {"valid": True, "problems": [], "slides": [{"number": 1, "hidden": False, "layout": "Title and Content", "title": "Public",
-                                     "shapes": [{"name": "Title 1", "placeholder": "title", "paragraphs": [{"text": "Public", "level": 0}]}], "notes": []}], "images": []})})
+                  "removed": deck_removed, "file": described(deck_parts, deck_read)})
+    cases.append({"note": "the same presentation with random tracking identifiers: what is removed and read back does not change",
+                  "input": b64(deck), "params": {"randomize_ids": True}, "valid": True, "problems": [], "extension": "pptx",
+                  "removed": deck_removed, "file": described(deck_parts, deck_read)})
     for note, data, problem in bad_files():
         cases.append({"note": note, "input": b64(data), "params": {}, **invalid(problem)})
     write("remove-hidden.json", "removeHidden", cases, "Files built by tests/make/make.py.")

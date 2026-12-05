@@ -39,6 +39,14 @@ func (s *ReadXlsxRequestRows) setDefaults() {
 }
 
 // setDefaults set default value of fields.
+func (s *RemoveHiddenRequest) setDefaults() {
+	{
+		val := bool(false)
+		s.RandomizeIds.SetTo(val)
+	}
+}
+
+// setDefaults set default value of fields.
 func (s *SplitRequest) setDefaults() {
 	{
 		val := int(1)

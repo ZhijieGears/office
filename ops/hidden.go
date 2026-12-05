@@ -12,15 +12,15 @@ const (
 	nsDCTerms = "http://purl.org/dc/terms/"
 )
 
-func RemoveHidden(data []byte, l Limits, kinds []string) gen.CleanResult {
-	res, err := removeHidden(data, l, kinds)
+func RemoveHidden(data []byte, l Limits, kinds []string, randomize bool) gen.CleanResult {
+	res, err := removeHidden(data, l, kinds, randomize)
 	if err != nil {
 		return gen.CleanResult{Valid: false, Problems: []gen.FileProblem{ProblemOf(err)}}
 	}
 	return res
 }
 
-func removeHidden(data []byte, l Limits, kinds []string) (gen.CleanResult, error) {
+func removeHidden(data []byte, l Limits, kinds []string, randomize bool) (gen.CleanResult, error) {
 	c, err := newCleaner(data, l)
 	if err != nil {
 		return gen.CleanResult{}, err
@@ -36,6 +36,7 @@ func removeHidden(data []byte, l Limits, kinds []string) (gen.CleanResult, error
 		{"hidden", c.hidden},
 		{"notes", c.notes},
 		{"personal", c.personal},
+		{"labels", c.labels},
 	}
 	for _, s := range steps {
 		if want(s.kind) {
@@ -44,13 +45,18 @@ func removeHidden(data []byte, l Limits, kinds []string) (gen.CleanResult, error
 			}
 		}
 	}
+	if randomize {
+		if err := c.randomizeIDs(); err != nil {
+			return gen.CleanResult{}, err
+		}
+	}
 	return c.finish()
 }
 
 func (c *cleaner) metadata() error {
 	err := c.eachRel(func(source string, r Rel) {
 		switch r.Kind {
-		case "custom-properties", "customXml", "thumbnail":
+		case "custom-properties", "customXml", "thumbnail", "tags":
 			c.drop(source, r, RemovedMetadata)
 		}
 	})
@@ -213,6 +219,16 @@ func (c *cleaner) comments() error {
 func (c *cleaner) hidden() error {
 	switch c.kind {
 	case KindWord:
+		// The glossary document holds building blocks and AutoText entries (ECMA-376 Part 1, 17.12 Glossary Document).
+		rels, err := c.relsOf(c.main)
+		if err != nil {
+			return err
+		}
+		for _, r := range rels {
+			if r.Kind == "glossaryDocument" {
+				c.drop(c.main, r, RemovedHidden)
+			}
+		}
 		return c.hiddenText()
 	case KindExcel:
 		return c.hiddenCells()
@@ -373,7 +389,7 @@ func (c *cleaner) hiddenSlides() error {
 	for _, r := range rels {
 		byID[r.ID] = r
 	}
-	var gone []string
+	var gone, goneIDs []string
 	for _, s := range pres.Root().Path(NsP, "sldIdLst").Elems() {
 		r, ok := byID[s.Attr(NsR, "id")]
 		if !ok || r.External || !c.p.Has(r.Part) {
@@ -386,7 +402,14 @@ func (c *cleaner) hiddenSlides() error {
 		if v := t.Root().Attr("", "show"); v == "0" || v == "false" {
 			s.Remove()
 			gone = append(gone, r.ID)
+			goneIDs = append(goneIDs, s.Attr("", "id"))
 			c.drop(c.main, r, RemovedHidden)
+		}
+	}
+	// Sections list their slides by slide ID ([MS-PPTX] p14:sectionLst).
+	for _, s := range pres.Find(NsP14, "sldId") {
+		if contains(goneIDs, s.Attr("", "id")) {
+			s.Remove()
 		}
 	}
 	for _, cs := range pres.Root().Path(NsP, "custShowLst").Elems() {
@@ -413,6 +436,10 @@ func (c *cleaner) notes() error {
 // Session IDs are the w:rsid* attributes, the w:rsid element of a style (ECMA-376 Part 1, 17.7.4.14) and w:rsids;
 // w:removePersonalInformation asks Word to drop personal information on save (17.15.1 Document Settings).
 func (c *cleaner) personal() error {
+	c.normalize = true
+	if err := c.settingsParts(); err != nil {
+		return err
+	}
 	if c.kind != KindWord {
 		return nil
 	}
@@ -464,6 +491,56 @@ func (c *cleaner) personal() error {
 		}
 		root.Insert(at, NewElem(root.Prefix, "removePersonalInformation", NsW))
 		c.record(RemovedPersonal, settings, 1)
+	}
+	return nil
+}
+
+// settingsParts removes the printer settings, Word's web settings and PowerPoint's view properties, and empties
+// PowerPoint's presentation properties, as mat2 0.15.0 drops them (libmat2/office.py files_to_omit). The presentation
+// properties part is emptied rather than removed: PowerPoint writes one in every presentation, and every child of
+// p:presentationPr is optional (ECMA-376 Part 1, PresentationML schema: CT_PresentationProperties).
+func (c *cleaner) settingsParts() error {
+	var props []string
+	err := c.eachRel(func(source string, r Rel) {
+		switch r.Kind {
+		case "printerSettings", "webSettings", "viewProps":
+			c.drop(source, r, RemovedPersonal)
+		case "presProps":
+			if !r.External && c.p.Has(r.Part) {
+				props = append(props, r.Part)
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	for _, part := range props {
+		t, err := c.tree(part)
+		if err != nil {
+			return err
+		}
+		n := 0
+		for _, e := range t.Root().Elems() {
+			e.Remove()
+			n++
+		}
+		c.record(RemovedPersonal, part, n)
+	}
+	return nil
+}
+
+// labels removes the sensitivity label part, the target of a classificationlabels relationship of the package
+// ([MS-OI29500] section 3.4.1.5 Sensitivity Label Information Part; [MS-OFFCRYPTO] section 2.6.2 LabelInfo
+// Stream Locations).
+func (c *cleaner) labels() error {
+	rels, err := c.relsOf("/")
+	if err != nil {
+		return err
+	}
+	for _, r := range rels {
+		if r.Kind == "classificationlabels" {
+			c.drop("/", r, RemovedLabels)
+		}
 	}
 	return nil
 }

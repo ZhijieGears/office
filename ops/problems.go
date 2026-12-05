@@ -49,9 +49,10 @@ const (
 	RemovedHidden     gen.RemovedKind = "hidden"
 	RemovedNotes      gen.RemovedKind = "notes"
 	RemovedPersonal   gen.RemovedKind = "personal"
+	RemovedLabels     gen.RemovedKind = "labels"
 )
 
-var RemovedKinds = []gen.RemovedKind{RemovedMacros, RemovedExternal, RemovedEmbedded, RemovedHyperlinks, RemovedMetadata, RemovedRevisions, RemovedComments, RemovedHidden, RemovedNotes, RemovedPersonal}
+var RemovedKinds = []gen.RemovedKind{RemovedMacros, RemovedExternal, RemovedEmbedded, RemovedHyperlinks, RemovedMetadata, RemovedRevisions, RemovedComments, RemovedHidden, RemovedNotes, RemovedPersonal, RemovedLabels}
 
 type RequestError struct{ Detail string }
 

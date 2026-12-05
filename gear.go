@@ -225,7 +225,7 @@ func (g *Gear) RemoveHidden(_ context.Context, req *gen.RemoveHiddenRequest) (*g
 			out[i] = gen.CleanResult{Problems: invalid(p)}
 			continue
 		}
-		out[i] = ops.RemoveHidden(b, g.limits, kinds)
+		out[i] = ops.RemoveHidden(b, g.limits, kinds, req.RandomizeIds.Or(false))
 	}
 	return &gen.RemoveHiddenOK{Results: out}, nil
 }

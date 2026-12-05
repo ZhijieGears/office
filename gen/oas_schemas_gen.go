@@ -1929,8 +1929,10 @@ func (s *RemoveHiddenOK) SetResults(val []CleanResult) {
 // Ref: #/components/schemas/RemoveHiddenRequest
 type RemoveHiddenRequest struct {
 	Files Files `json:"files"`
-	// What to remove; all when absent.
+	// What to remove; all but labels when absent.
 	Remove []RemoveHiddenRequestRemoveItem `json:"remove"`
+	// Replace the tracking identifiers with random ones (see removeHidden).
+	RandomizeIds OptBool `json:"randomize_ids"`
 }
 
 // GetFiles returns the value of Files.
@@ -1943,6 +1945,11 @@ func (s *RemoveHiddenRequest) GetRemove() []RemoveHiddenRequestRemoveItem {
 	return s.Remove
 }
 
+// GetRandomizeIds returns the value of RandomizeIds.
+func (s *RemoveHiddenRequest) GetRandomizeIds() OptBool {
+	return s.RandomizeIds
+}
+
 // SetFiles sets the value of Files.
 func (s *RemoveHiddenRequest) SetFiles(val Files) {
 	s.Files = val
@@ -1951,6 +1958,11 @@ func (s *RemoveHiddenRequest) SetFiles(val Files) {
 // SetRemove sets the value of Remove.
 func (s *RemoveHiddenRequest) SetRemove(val []RemoveHiddenRequestRemoveItem) {
 	s.Remove = val
+}
+
+// SetRandomizeIds sets the value of RandomizeIds.
+func (s *RemoveHiddenRequest) SetRandomizeIds(val OptBool) {
+	s.RandomizeIds = val
 }
 
 type RemoveHiddenRequestRemoveItem string
@@ -1962,6 +1974,7 @@ const (
 	RemoveHiddenRequestRemoveItemHidden    RemoveHiddenRequestRemoveItem = "hidden"
 	RemoveHiddenRequestRemoveItemNotes     RemoveHiddenRequestRemoveItem = "notes"
 	RemoveHiddenRequestRemoveItemPersonal  RemoveHiddenRequestRemoveItem = "personal"
+	RemoveHiddenRequestRemoveItemLabels    RemoveHiddenRequestRemoveItem = "labels"
 )
 
 // AllValues returns all RemoveHiddenRequestRemoveItem values.
@@ -1973,6 +1986,7 @@ func (RemoveHiddenRequestRemoveItem) AllValues() []RemoveHiddenRequestRemoveItem
 		RemoveHiddenRequestRemoveItemHidden,
 		RemoveHiddenRequestRemoveItemNotes,
 		RemoveHiddenRequestRemoveItemPersonal,
+		RemoveHiddenRequestRemoveItemLabels,
 	}
 }
 
@@ -1990,6 +2004,8 @@ func (s RemoveHiddenRequestRemoveItem) MarshalText() ([]byte, error) {
 	case RemoveHiddenRequestRemoveItemNotes:
 		return []byte(s), nil
 	case RemoveHiddenRequestRemoveItemPersonal:
+		return []byte(s), nil
+	case RemoveHiddenRequestRemoveItemLabels:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -2017,6 +2033,9 @@ func (s *RemoveHiddenRequestRemoveItem) UnmarshalText(data []byte) error {
 	case RemoveHiddenRequestRemoveItemPersonal:
 		*s = RemoveHiddenRequestRemoveItemPersonal
 		return nil
+	case RemoveHiddenRequestRemoveItemLabels:
+		*s = RemoveHiddenRequestRemoveItemLabels
+		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
@@ -2025,7 +2044,8 @@ func (s *RemoveHiddenRequestRemoveItem) UnmarshalText(data []byte) error {
 // Ref: #/components/schemas/Removed
 type Removed struct {
 	Kind RemovedKind `json:"kind"`
-	// The part removed.
+	// The part removed, or the part items were removed from; / for the package: its relationships and the
+	// ZIP headers.
 	Part string `json:"part"`
 	// Items removed from the part; 1 for a whole part.
 	Count int `json:"count"`

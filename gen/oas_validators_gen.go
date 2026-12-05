@@ -1262,6 +1262,8 @@ func (s RemoveHiddenRequestRemoveItem) Validate() error {
 		return nil
 	case "personal":
 		return nil
+	case "labels":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}

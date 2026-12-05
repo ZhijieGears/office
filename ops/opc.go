@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ZhijieGears/office/gen"
 )
@@ -64,6 +65,9 @@ type Package struct {
 	edits   map[string][]byte
 	removed map[string]bool
 	added   []string
+
+	comment   string
+	normalize bool
 }
 
 var cfbMagic = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
@@ -88,7 +92,7 @@ func OpenPackage(data []byte, l Limits) (*Package, error) {
 	if len(zr.File) > l.Parts {
 		return nil, fileErr(ProblemTooManyParts, "%d entries", len(zr.File))
 	}
-	p := &Package{limits: l, byName: map[string]*zip.File{}, edits: map[string][]byte{}, removed: map[string]bool{}}
+	p := &Package{limits: l, byName: map[string]*zip.File{}, edits: map[string][]byte{}, removed: map[string]bool{}, comment: zr.Comment}
 	var declared uint64
 	for _, f := range zr.File {
 		if !validPartName(f.Name) {
@@ -261,6 +265,41 @@ func (p *Package) Remove(name string) {
 	p.types.removeOverride(name)
 }
 
+// dosEpoch is 1980-01-01 as an MS-DOS date (day 1, month 1, years since 1980 = 0), the earliest a ZIP header
+// holds (APPNOTE.TXT section 4.4.6).
+const dosEpoch = 1<<5 | 1
+
+var zipEpoch = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func normalHeader(name string, method uint16, crc uint32, compressed, size uint64) *zip.FileHeader {
+	h := &zip.FileHeader{Name: name, Method: method, CRC32: crc, CompressedSize64: compressed, UncompressedSize64: size}
+	h.ModifiedDate = dosEpoch //nolint:staticcheck // setting Modified instead makes zip.Writer add an extended-timestamp extra field
+	return h
+}
+
+// NormalizeHeaders makes Save write every member's ZIP header with the time 1980-01-01 00:00, no comment, no
+// extra fields, MS-DOS as the creating system and no external attributes, and no archive comment, as mat2 0.15.0
+// does (libmat2/archive.py). It returns how many of the members Save will write, plus the archive comment, carried
+// any of those.
+func (p *Package) NormalizeHeaders() int {
+	p.normalize = true
+	n := 0
+	if p.comment != "" {
+		n++
+	}
+	for _, name := range p.Parts() {
+		f := p.byName[strings.ToLower(name)]
+		if f == nil {
+			continue
+		}
+		h := f.FileHeader
+		if !h.Modified.Equal(zipEpoch) || h.Comment != "" || len(h.Extra) > 0 || h.CreatorVersion>>8 != 0 || h.ExternalAttrs != 0 {
+			n++
+		}
+	}
+	return n
+}
+
 func (p *Package) Save() ([]byte, error) {
 	p.Write("/[Content_Types].xml", p.types.marshal())
 	var buf bytes.Buffer
@@ -268,7 +307,11 @@ func (p *Package) Save() ([]byte, error) {
 	for _, name := range p.Parts() {
 		key := strings.ToLower(name)
 		if b, ok := p.edits[key]; ok {
-			w, err := zw.CreateHeader(&zip.FileHeader{Name: name[1:], Method: zip.Deflate})
+			h := &zip.FileHeader{Name: name[1:], Method: zip.Deflate}
+			if p.normalize {
+				h = normalHeader(name[1:], zip.Deflate, 0, 0, 0)
+			}
+			w, err := zw.CreateHeader(h)
 			if err != nil {
 				return nil, err
 			}
@@ -282,8 +325,12 @@ func (p *Package) Save() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		h := f.FileHeader
-		w, err := zw.CreateRaw(&h)
+		hdr := f.FileHeader
+		h := &hdr
+		if p.normalize {
+			h = normalHeader(h.Name, h.Method, h.CRC32, h.CompressedSize64, h.UncompressedSize64)
+		}
+		w, err := zw.CreateRaw(h)
 		if err != nil {
 			return nil, err
 		}

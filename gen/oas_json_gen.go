@@ -5229,11 +5229,18 @@ func (s *RemoveHiddenRequest) encodeFields(e *jx.Encoder) {
 			e.ArrEnd()
 		}
 	}
+	{
+		if s.RandomizeIds.Set {
+			e.FieldStart("randomize_ids")
+			s.RandomizeIds.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfRemoveHiddenRequest = [2]string{
+var jsonFieldsNameOfRemoveHiddenRequest = [3]string{
 	0: "files",
 	1: "remove",
+	2: "randomize_ids",
 }
 
 // Decode decodes RemoveHiddenRequest from json.
@@ -5242,6 +5249,7 @@ func (s *RemoveHiddenRequest) Decode(d *jx.Decoder) error {
 		return errors.New("invalid: unable to decode RemoveHiddenRequest to nil")
 	}
 	var requiredBitSet [1]uint8
+	s.setDefaults()
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -5271,6 +5279,16 @@ func (s *RemoveHiddenRequest) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"remove\"")
+			}
+		case "randomize_ids":
+			if err := func() error {
+				s.RandomizeIds.Reset()
+				if err := s.RandomizeIds.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"randomize_ids\"")
 			}
 		default:
 			return d.Skip()
@@ -5356,6 +5374,8 @@ func (s *RemoveHiddenRequestRemoveItem) Decode(d *jx.Decoder) error {
 		*s = RemoveHiddenRequestRemoveItemNotes
 	case RemoveHiddenRequestRemoveItemPersonal:
 		*s = RemoveHiddenRequestRemoveItemPersonal
+	case RemoveHiddenRequestRemoveItemLabels:
+		*s = RemoveHiddenRequestRemoveItemLabels
 	default:
 		*s = RemoveHiddenRequestRemoveItem(v)
 	}

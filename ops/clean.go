@@ -12,9 +12,10 @@ import (
 
 type cleaner struct {
 	*wordDoc
-	kind    Kind
-	removed []gen.Removed
-	dropRel map[string]map[string]gen.RemovedKind
+	kind      Kind
+	removed   []gen.Removed
+	dropRel   map[string]map[string]gen.RemovedKind
+	normalize bool
 }
 
 func newCleaner(data []byte, l Limits) (*cleaner, error) {
@@ -108,6 +109,9 @@ func (c *cleaner) finish() (gen.CleanResult, error) {
 	if err := c.p.Prune(); err != nil {
 		return gen.CleanResult{}, err
 	}
+	if c.normalize {
+		c.record(RemovedPersonal, "/", c.p.NormalizeHeaders())
+	}
 	for _, l := range links {
 		if l.Part == "/" || c.p.Has(l.Part) {
 			c.record(l.Kind, l.Part, l.Count)
@@ -183,7 +187,7 @@ func removeRelUses(doc *Node, ids map[string]gen.RemovedKind) {
 			target.Remove()
 			gone[target] = true
 			for parent != nil && len(parent.Elems()) == 0 && (parent.Is(NsS, "oleObjects") || parent.Is(NsS, "controls") ||
-				parent.Is(NsP, "controls") || parent.Is(NsS, "hyperlinks")) {
+				parent.Is(NsP, "controls") || parent.Is(NsS, "hyperlinks") || parent.Is(NsP, "custDataLst")) {
 				next := parent.Parent
 				parent.Remove()
 				gone[parent] = true
@@ -217,6 +221,12 @@ func relUseTarget(el *Node) (*Node, bool) {
 			return el, true
 		}
 		return el, false
+	case "tags", "custData":
+		// p:tags and p:custData require r:id (ECMA-376 Part 1, PresentationML schema: CT_TagsData, CT_CustomerData), so the
+		// element goes.
+		if el.Space == NsP {
+			return el, false
+		}
 	case "attachedTemplate", "subDoc", "videoFile", "audioFile", "quickTimeFile", "media", "hlinkClick",
 		"hlinkHover", "hlinkMouseOver", "commentRel", "legacyDrawing", "legacyDrawingHF", "externalReference":
 		return el, false

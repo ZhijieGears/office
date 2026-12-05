@@ -1015,13 +1015,23 @@ func (s *Server) handleReadXlsxRequest(args [0]string, argsEscaped bool, w http.
 //
 // Metadata: the core, extended and custom document properties (author, last modified by, company,
 // manager, template, title, subject, keywords and the rest; the dates and the application name stay),
-// custom XML data parts, Word document variables and the thumbnail. revisions: accepts every tracked
-// change (as acceptRevisions). comments: comments, their replies, authors and anchors; Excel notes and
-// threaded comments; PowerPoint comments and comment authors. hidden: Word hidden text; Excel hidden
-// and very hidden sheets (formulas that point into them keep their cached values without the formula)
-// and the cells of hidden rows and columns (the rows and columns stay, empty); PowerPoint hidden
-// slides. notes: PowerPoint speaker notes. personal: the editing session IDs (rsid) Word records, and
-// Word's setting that removes personal information on save is turned on.
+// custom XML data parts, Word document variables, the thumbnail and PowerPoint tags (the name and
+// value pairs add-ins store on the presentation, its slides and shapes). revisions: accepts every
+// tracked change (as acceptRevisions). comments: comments, their replies, authors and anchors; Excel
+// notes and threaded comments; PowerPoint comments and comment authors. hidden: Word hidden text;
+// Excel hidden and very hidden sheets (formulas that point into them keep their cached values without
+// the formula) and the cells of hidden rows and columns (the rows and columns stay, empty); PowerPoint
+// hidden slides; Word's glossary document (building blocks and AutoText stored in the file). notes:
+// PowerPoint speaker notes. personal: the editing session IDs (rsid) Word records, and Word's setting
+// that removes personal information on save is turned on; printer settings, Word's web settings,
+// PowerPoint's view properties and the content of its presentation properties (slide show, print and
+// recent colour settings); the ZIP header of every member, changed or not, is rewritten with the time
+// 1980-01-01 00:00, no comment, no extra fields and no creating system, and the archive comment goes.
+// labels: sensitivity labels (docMetadata/LabelInfo.xml); only when asked for, so a request without
+// remove keeps them. randomize_ids replaces the identifiers Office copies from document to document,
+// by which copies can be traced, with random ones: Word's list identifiers (w:nsid), PowerPoint's
+// slide creation IDs (p14:creationId) and the slide, slide master and slide layout IDs, kept in their
+// order and range (the sections that list slides follow). They are not listed in removed.
 //
 // POST /remove-hidden
 func (s *Server) handleRemoveHiddenRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
