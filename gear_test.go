@@ -325,7 +325,8 @@ func maxItems(t *testing.T, path, field string) int {
 				if ref, ok := r["$ref"].(string); ok {
 					v = doc
 					for _, part := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
-						v = v.(map[string]any)[part]
+						m, _ := v.(map[string]any)
+						v = m[part]
 					}
 				}
 			}
