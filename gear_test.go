@@ -1,7 +1,9 @@
 package office
 
 import (
+	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -18,6 +20,8 @@ import (
 
 	gearkit "github.com/ZhijieGears/gearkit/go"
 	"github.com/ZhijieGears/gearkit/go/datapack"
+
+	"github.com/ZhijieGears/office/ops"
 )
 
 func dataDir(t *testing.T) string {
@@ -62,7 +66,79 @@ func paths(t *testing.T) map[string]string {
 var batch = map[string]struct {
 	field string
 	item  []string
-}{}
+}{
+	"readDocx":        {"files", []string{"input"}},
+	"readXlsx":        {"files", []string{"input"}},
+	"readPptx":        {"files", []string{"input"}},
+	"readVsdx":        {"files", []string{"input"}},
+	"acceptRevisions": {"files", []string{"input"}},
+	"sanitize":        {"files", []string{"input"}},
+	"removeHidden":    {"files", []string{"input"}},
+	"composeDocx":     {"", nil},
+	"splitDocx":       {"", nil},
+}
+
+func described(t *testing.T, r map[string]any) {
+	t.Helper()
+	if f, ok := r["file"].(string); ok {
+		r["file"] = describe(t, f)
+	}
+	if fs, ok := r["files"].([]any); ok {
+		for i, f := range fs {
+			s, ok := f.(string)
+			if !ok {
+				t.Fatalf("files[%d]: %v", i, f)
+			}
+			fs[i] = describe(t, s)
+		}
+	}
+}
+
+func describe(t *testing.T, file string) map[string]any {
+	t.Helper()
+	data, err := base64.StdEncoding.DecodeString(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := []any{}
+	names := []string{}
+	for _, e := range z.File {
+		names = append(names, "/"+e.Name)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		parts = append(parts, n)
+	}
+	var read json.Marshaler
+	l := ops.DefaultLimits()
+	switch {
+	case slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, "/word/") }):
+		r := ops.ReadDocx(data, l, false)
+		read = &r
+	case slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, "/xl/") }):
+		r := ops.ReadXlsx(data, l, ops.XlsxOptions{First: 1, Formulas: true})
+		read = &r
+	case slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, "/ppt/") }):
+		r := ops.ReadPptx(data, l, false)
+		read = &r
+	default:
+		r := ops.ReadVsdx(data, l)
+		read = &r
+	}
+	b, err := read.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{"parts": parts, "read": got}
+}
 
 func item(c map[string]any, keys []string) any {
 	if len(keys) == 1 {
@@ -82,7 +158,7 @@ func item(c map[string]any, keys []string) any {
 func results(c map[string]any, keys []string) map[string]any {
 	r := map[string]any{}
 	for k, v := range c {
-		if k != "params" && !slices.ContainsFunc(keys, func(key string) bool { return strings.Split(key, ":")[0] == k }) {
+		if k != "params" && k != "note" && !slices.ContainsFunc(keys, func(key string) bool { return strings.Split(key, ":")[0] == k }) {
 			r[k] = v
 		}
 	}
@@ -171,10 +247,12 @@ func casesOverHTTP(t *testing.T, s *httptest.Server, paths map[string]string, fi
 				if code != http.StatusOK || json.Unmarshal(body, &got) != nil {
 					t.Fatalf("%s: status %d %s", f.Operation, code, body)
 				}
+				described(t, got)
 				want := maps.Clone(c)
 				delete(want, "request")
+				delete(want, "note")
 				if !reflect.DeepEqual(got, want) {
-					t.Errorf("%s:\n got  %v\n want %v", f.Operation, got, want)
+					t.Errorf("%s %s:\n got  %v\n want %v", f.Operation, c["note"], got, want)
 				}
 			}
 			continue
@@ -189,32 +267,41 @@ func casesOverHTTP(t *testing.T, s *httptest.Server, paths map[string]string, fi
 			batches[string(key)] = append(batches[string(key)], c)
 		}
 		for _, key := range order {
-			cases := batches[key]
-			req := map[string]any{}
-			if p, ok := cases[0]["params"].(map[string]any); ok {
-				maps.Copy(req, p)
+			for chunk := range slices.Chunk(batches[key], maxFiles) {
+				postBatch(t, s, paths[f.Operation], f.Operation, in.field, in.item, key, chunk)
 			}
-			items := []any{}
-			for _, c := range cases {
-				items = append(items, item(c, in.item))
-			}
-			req[in.field] = items
-			code, _, body := post(t, s.URL+paths[f.Operation], req)
-			if code != http.StatusOK {
-				t.Fatalf("%s: status %d %s", f.Operation, code, body)
-			}
-			var got struct{ Results []map[string]any }
-			if err := json.Unmarshal(body, &got); err != nil {
-				t.Fatal(err)
-			}
-			if len(got.Results) != len(cases) {
-				t.Fatalf("%s %s: %d results for %d cases", f.Operation, key, len(got.Results), len(cases))
-			}
-			for i, c := range cases {
-				if want := results(c, in.item); !reflect.DeepEqual(got.Results[i], want) {
-					t.Errorf("%s %v %v:\n got  %v\n want %v", f.Operation, item(c, in.item), c["params"], got.Results[i], want)
-				}
-			}
+		}
+	}
+}
+
+const maxFiles = 10
+
+func postBatch(t *testing.T, s *httptest.Server, path, operation, field string, keys []string, key string, cases []map[string]any) {
+	t.Helper()
+	req := map[string]any{}
+	if p, ok := cases[0]["params"].(map[string]any); ok {
+		maps.Copy(req, p)
+	}
+	items := []any{}
+	for _, c := range cases {
+		items = append(items, item(c, keys))
+	}
+	req[field] = items
+	code, _, body := post(t, s.URL+path, req)
+	if code != http.StatusOK {
+		t.Fatalf("%s: status %d %s", operation, code, body)
+	}
+	var got struct{ Results []map[string]any }
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Results) != len(cases) {
+		t.Fatalf("%s %s: %d results for %d cases", operation, key, len(got.Results), len(cases))
+	}
+	for i, c := range cases {
+		described(t, got.Results[i])
+		if want := results(c, keys); !reflect.DeepEqual(got.Results[i], want) {
+			t.Errorf("%s %s %v:\n got  %v\n want %v", operation, c["note"], c["params"], got.Results[i], want)
 		}
 	}
 }
@@ -222,7 +309,20 @@ func casesOverHTTP(t *testing.T, s *httptest.Server, paths map[string]string, fi
 var rejected = []struct {
 	name, path string
 	body       any
-}{}
+}{
+	{"no files", "/docx/read", map[string]any{}},
+	{"empty batch", "/xlsx/read", map[string]any{"files": []string{}}},
+	{"too many files", "/pptx/read", map[string]any{"files": make([]string, 11)}},
+	{"row count zero", "/xlsx/read", map[string]any{"files": []string{"UEs="}, "rows": map[string]any{"count": 0}}},
+	{"compose without parts", "/docx/compose", map[string]any{"base": "UEs=", "parts": []any{}}},
+	{"compose part with marker and break", "/docx/compose", map[string]any{"base": "UEs=", "parts": []any{map[string]any{"file": "UEs=", "marker": "{{x}}", "break": "page"}}}},
+	{"compose unknown break", "/docx/compose", map[string]any{"base": "UEs=", "parts": []any{map[string]any{"file": "UEs=", "break": "column"}}}},
+	{"split without at", "/docx/split", map[string]any{"file": "UEs="}},
+	{"split level 10", "/docx/split", map[string]any{"file": "UEs=", "at": "heading", "level": 10}},
+	{"sanitize unknown kind", "/sanitize", map[string]any{"files": []string{"UEs="}, "remove": []string{"scripts"}}},
+	{"sanitize nothing to remove", "/sanitize", map[string]any{"files": []string{"UEs="}, "remove": []string{}}},
+	{"remove-hidden repeated kind", "/remove-hidden", map[string]any{"files": []string{"UEs="}, "remove": []string{"notes", "notes"}}},
+}
 
 func TestRejectedRequests(t *testing.T) {
 	server := sync.OnceValue(func() *httptest.Server { return serverWith(t, dataDir(t), gearkit.Config{}) })
@@ -232,6 +332,63 @@ func TestRejectedRequests(t *testing.T) {
 		_ = json.Unmarshal(body, &p)
 		if code != http.StatusBadRequest || ct != "application/problem+json" || p["code"] != gearkit.CodeInvalidRequest || p["retryable"] != false {
 			t.Errorf("%s: %d %s %s", c.name, code, ct, body)
+		}
+	}
+}
+
+func TestConfiguredLimits(t *testing.T) {
+	dir := dataDir(t)
+	doc := func(t *testing.T) string {
+		t.Helper()
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		for _, p := range []struct{ name, body string }{
+			{"[Content_Types].xml", `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`},
+			{"_rels/.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`},
+			{"word/document.xml", `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>` + strings.Repeat("a", 4000) + `</w:t></w:r></w:p></w:body></w:document>`},
+		} {
+			w, err := z.Create(p.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(w, p.body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return base64.StdEncoding.EncodeToString(b.Bytes())
+	}(t)
+	for _, c := range []struct {
+		name, config string
+		want         any
+	}{
+		{"defaults", ``, nil},
+		{"parts", `{"limits": {"parts": 2}}`, "too_many_parts"},
+		{"file bytes", `{"limits": {"file_bytes": 100}}`, "too_large"},
+		{"unpacked bytes", `{"limits": {"unpacked_bytes": 1000}}`, "too_large"},
+		{"ratio within the 1 MiB grace", `{"limits": {"ratio": 1}}`, nil},
+	} {
+		s := serverWith(t, dir, gearkit.Config{Raw: []byte(c.config)})
+		code, _, body := post(t, s.URL+"/docx/read", map[string]any{"files": []string{doc}})
+		var got struct {
+			Results []struct{ Problems []any }
+		}
+		if code != http.StatusOK || json.Unmarshal(body, &got) != nil || len(got.Results) != 1 {
+			t.Fatalf("%s: %d %s", c.name, code, body)
+		}
+		var problem any
+		if len(got.Results[0].Problems) > 0 {
+			problem = got.Results[0].Problems[0]
+		}
+		if problem != c.want {
+			t.Errorf("%s: problems %v, want %v", c.name, got.Results[0].Problems, c.want)
+		}
+	}
+	for _, config := range []string{`{"limits": {"parts": 0}}`, `{"limits": {"ratio": 1101}}`, `{"limits": {"file_bytes": 104857601}}`} {
+		if _, err := Open(dir, gearkit.Config{Raw: []byte(config)}); err == nil {
+			t.Errorf("%s: the Gear starts", config)
 		}
 	}
 }

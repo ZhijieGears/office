@@ -2,5 +2,150 @@
 
 package gen
 
+import (
+	"context"
+
+	ht "github.com/ogen-go/ogen/http"
+)
+
 // UnimplementedHandler is no-op Handler which returns http.ErrNotImplemented.
 type UnimplementedHandler struct{}
+
+var _ Handler = UnimplementedHandler{}
+
+// AcceptRevisions implements acceptRevisions operation.
+//
+// Accepts every tracked change in the body, headers, footers, footnotes, endnotes and comments, as
+// Word's Accept All Changes does: insertions and moved-to content stay, deletions and moved-from
+// content go, a deleted paragraph mark joins its paragraph with the next one, inserted and deleted
+// table rows and cells stay or go, and the recorded former properties of formatting changes are
+// dropped. Comments stay; removing comments and other hidden information is removeHidden.
+//
+// POST /docx/accept-revisions
+func (UnimplementedHandler) AcceptRevisions(ctx context.Context, req *FilesRequest) (r *AcceptRevisionsOK, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ComposeDocx implements composeDocx operation.
+//
+// Starts from base and adds each part in order. A part without marker is appended at the end of the
+// body, after a break (page by default; section starts a new section that keeps the part's own last
+// section properties, page size and margins; none runs on). A part with marker replaces the first
+// paragraph of the base body whose whole text equals the marker, with no break. The part's body comes
+// with what it uses: images and other parts it relates to, hyperlinks, styles the base lacks (a style
+// ID the base already has keeps the base's definition), numbering (renumbered so lists stay separate),
+// footnotes, endnotes and comments. The result keeps the base's settings, theme, headers and footers.
+//
+// POST /docx/compose
+func (UnimplementedHandler) ComposeDocx(ctx context.Context, req *ComposeRequest) (r *ComposeResult, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ReadDocx implements readDocx operation.
+//
+// The body in order as paragraphs and tables (tables nest), with each paragraph's style, heading
+// level, list level, images and comment anchors; headers, footers, footnotes and endnotes; comments;
+// tracked changes; images. The text of a paragraph is the text as it reads with every tracked change
+// accepted: inserted and moved-to text is in it, deleted and moved-from text is not (revisions lists
+// both). Tabs are "\t", breaks "\n", other run content such as fields gives the text of its result.
+//
+// POST /docx/read
+func (UnimplementedHandler) ReadDocx(ctx context.Context, req *ReadDocxRequest) (r *ReadDocxOK, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ReadPptx implements readPptx operation.
+//
+// The slides in presentation order, each with its shapes in drawing order (groups flattened): the text
+// of text shapes paragraph by paragraph with the indent level, the cell text of tables, the image of
+// pictures; the title (the title placeholder's text) and the speaker notes.
+//
+// POST /pptx/read
+func (UnimplementedHandler) ReadPptx(ctx context.Context, req *ReadPptxRequest) (r *ReadPptxOK, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ReadVsdx implements readVsdx operation.
+//
+// The pages in order, each with its shapes (groups flattened, parent given): the shape's ID, name,
+// master, text and shape data; and the connections between shapes (glue of a connector's ends) as from
+// and to shape IDs. Shape data and the master name come from the shape or, when it does not set them,
+// from its master.
+//
+// POST /vsdx/read
+func (UnimplementedHandler) ReadVsdx(ctx context.Context, req *FilesRequest) (r *ReadVsdxOK, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ReadXlsx implements readXlsx operation.
+//
+// Each sheet's cells row by row as stored, with each cell's type, its value as stored (numbers as the
+// decimal text in the file, never converted to binary floating point), the formula text (shared
+// formulas given for every cell they cover, their relative references shifted), the date of a number
+// formatted as a date, and its style index into styles. Sheets are read as a stream: only the rows of
+// the window rows.first to rows.first + rows.count - 1 are kept, and reading a sheet stops after the
+// window, so a large sheet is read page by page with memory for one page and the shared strings.
+//
+// POST /xlsx/read
+func (UnimplementedHandler) ReadXlsx(ctx context.Context, req *ReadXlsxRequest) (r *ReadXlsxOK, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// RemoveHidden implements removeHidden operation.
+//
+// Metadata: the core, extended and custom document properties (author, last modified by, company,
+// manager, template, title, subject, keywords and the rest; the dates and the application name stay),
+// custom XML data parts, Word document variables and the thumbnail. revisions: accepts every tracked
+// change (as acceptRevisions). comments: comments, their replies, authors and anchors; Excel notes and
+// threaded comments; PowerPoint comments and comment authors. hidden: Word hidden text; Excel hidden
+// and very hidden sheets (formulas that point into them keep their cached values without the formula)
+// and the cells of hidden rows and columns (the rows and columns stay, empty); PowerPoint hidden
+// slides. notes: PowerPoint speaker notes. personal: the editing session IDs (rsid) Word records, and
+// Word's setting that removes personal information on save is turned on.
+//
+// POST /remove-hidden
+func (UnimplementedHandler) RemoveHidden(ctx context.Context, req *RemoveHiddenRequest) (r *RemoveHiddenOK, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// Sanitize implements sanitize operation.
+//
+// Macros: VBA projects (vbaProject.bin, vbaData.xml), Excel 4.0 macro sheets and international macro
+// sheets, and ribbon customizations (customUI, whose callbacks call macros); a macro-enabled package
+// becomes the plain one (docm to docx, xlsm to xlsx, pptm to pptx, vsdm to vsdx, templates alike) and
+// extension says the new file extension. external: every reference that makes an application fetch
+// something from outside the file when it opens or refreshes it: external relationships other than
+// hyperlinks (attached templates, linked images and media, frames, subdocuments, OLE links), Excel
+// external workbook links (formulas that point into them keep their cached values without the
+// formula), data connections and query tables, and Word fields that fetch or run (DDE, DDEAUTO,
+// INCLUDETEXT, INCLUDEPICTURE, LINK, IMPORT), which keep their last result as plain text. embedded:
+// OLE objects and embedded packages (their preview picture is dropped with them), ActiveX controls.
+// hyperlinks: links the reader must click; their text stays. Not removed unless asked. Images, charts
+// and diagrams are not objects in this sense and stay; image metadata is the image Gear's.
+//
+// POST /sanitize
+func (UnimplementedHandler) Sanitize(ctx context.Context, req *SanitizeRequest) (r *SanitizeOK, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// SplitDocx implements splitDocx operation.
+//
+// Cuts the body before every paragraph of heading level 1 to level (at heading), before every
+// paragraph that starts with or follows a manual page break (at page_break), or after every section
+// break (at section). Content before the first cut is the first document unless it is empty. Each
+// document keeps the styles, numbering, settings, theme, headers and footers, the section properties
+// in force where it ends, and only the images, footnotes, endnotes, comments and relationships its own
+// body uses.
+//
+// POST /docx/split
+func (UnimplementedHandler) SplitDocx(ctx context.Context, req *SplitRequest) (r *SplitResult, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// NewError creates *ProblemStatusCode from error returned by handler.
+//
+// Used for common default response.
+func (UnimplementedHandler) NewError(ctx context.Context, err error) (r *ProblemStatusCode) {
+	r = new(ProblemStatusCode)
+	return r
+}

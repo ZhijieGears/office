@@ -2,9 +2,283 @@ openapi: 3.0.3
 info:
   title: office
   version: 0.1.0
+  description: |
+    Reads and changes Office Open XML documents (ISO/IEC 29500, ECMA-376): Word (docx, docm, dotx, dotm), Excel
+    (xlsx, xlsm, xltx, xltm), PowerPoint (pptx, pptm, potx, ppsx and their macro-enabled forms) and Visio (vsdx,
+    vsdm, vstx, vssx), all packages of the Open Packaging Conventions (ISO/IEC 29500-2). Both the transitional and
+    the strict namespaces are read. The binary formats (doc, xls, ppt, vsd, xlsb) are not: convert them first (the
+    officeconvert Gear).
+
+    Files travel in the request and the response as base64. Every operation that takes files takes a batch and
+    returns one result per file, in the same order. A file that cannot be used is a normal result (valid: false with
+    the problems found), not an error; errors are only for requests that cannot be processed at all.
+
+    Every package is opened under limits against hostile files, set by the Gear's configuration (gear.yaml config
+    limits, gearkit's serve --config FILE) and checked before anything is read: file_bytes (default 52428800, the
+    size of the file itself), unpacked_bytes (default 268435456, the sum of the sizes its parts declare and also of
+    the bytes actually inflated, so a part that inflates past its declared size stops there), parts (default 10000
+    ZIP entries) and ratio (default 200: no part may inflate to more than this many times its compressed size once
+    it is past 1 MiB). Part names must be valid OPC part names: no "." or ".." segment, no empty segment, no
+    backslash, no two names equal when compared case-insensitively. XML parts must not contain a document type
+    declaration (DOCTYPE): ISO/IEC 29500-2 does not allow one, and refusing it rules out external entities and
+    entity expansion. No part is ever fetched from outside the package; external relationships are reported or
+    removed, never followed.
   license:
     name: Apache-2.0
-paths: {}
+paths:
+  /docx/read:
+    post:
+      operationId: readDocx
+      summary: Content and structure of Word documents
+      description: |
+        The body in order as paragraphs and tables (tables nest), with each paragraph's style, heading level, list
+        level, images and comment anchors; headers, footers, footnotes and endnotes; comments; tracked changes;
+        images. The text of a paragraph is the text as it reads with every tracked change accepted: inserted and
+        moved-to text is in it, deleted and moved-from text is not (revisions lists both). Tabs are "\t", breaks
+        "\n", other run content such as fields gives the text of its result.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReadDocxRequest'}
+      responses:
+        '200':
+          description: One result per file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: '#/components/schemas/DocxResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /xlsx/read:
+    post:
+      operationId: readXlsx
+      summary: Sheets, cells, merged ranges, formulas and styles of Excel workbooks, streaming through large sheets
+      description: |
+        Each sheet's cells row by row as stored, with each cell's type, its value as stored (numbers as the decimal
+        text in the file, never converted to binary floating point), the formula text (shared formulas given for
+        every cell they cover, their relative references shifted), the date of a number formatted as a date, and
+        its style index into styles. Sheets are read as a stream: only the rows of the window rows.first to
+        rows.first + rows.count - 1 are kept, and reading a sheet stops after the window, so a large sheet is read
+        page by page with memory for one page and the shared strings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReadXlsxRequest'}
+      responses:
+        '200':
+          description: One result per file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: '#/components/schemas/XlsxResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /pptx/read:
+    post:
+      operationId: readPptx
+      summary: Text, tables, images and speaker notes of PowerPoint presentations
+      description: |
+        The slides in presentation order, each with its shapes in drawing order (groups flattened): the text of
+        text shapes paragraph by paragraph with the indent level, the cell text of tables, the image of pictures;
+        the title (the title placeholder's text) and the speaker notes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReadPptxRequest'}
+      responses:
+        '200':
+          description: One result per file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: '#/components/schemas/PptxResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /vsdx/read:
+    post:
+      operationId: readVsdx
+      summary: Pages, shapes, shape data and connections of Visio drawings
+      description: |
+        The pages in order, each with its shapes (groups flattened, parent given): the shape's ID, name, master,
+        text and shape data; and the connections between shapes (glue of a connector's ends) as from and to shape
+        IDs. Shape data and the master name come from the shape or, when it does not set them, from its master.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FilesRequest'}
+      responses:
+        '200':
+          description: One result per file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: '#/components/schemas/VsdxResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /docx/accept-revisions:
+    post:
+      operationId: acceptRevisions
+      summary: Accept every tracked change of Word documents
+      description: |
+        Accepts every tracked change in the body, headers, footers, footnotes, endnotes and comments, as Word's
+        Accept All Changes does: insertions and moved-to content stay, deletions and moved-from content go, a deleted
+        paragraph mark joins its paragraph with the next one, inserted and deleted table rows and cells stay or go,
+        and the recorded former properties of formatting changes are dropped. Comments stay; removing comments and
+        other hidden information is removeHidden.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FilesRequest'}
+      responses:
+        '200':
+          description: One result per file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: '#/components/schemas/AcceptResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /docx/compose:
+    post:
+      operationId: composeDocx
+      summary: Merge Word documents, or insert documents as fragments at marker paragraphs
+      description: |
+        Starts from base and adds each part in order. A part without marker is appended at the end of the body,
+        after a break (page by default; section starts a new section that keeps the part's own last section
+        properties, page size and margins; none runs on). A part with marker replaces the first paragraph of the
+        base body whose whole text equals the marker, with no break. The part's body comes with what it uses: images
+        and other parts it relates to, hyperlinks, styles the base lacks (a style ID the base already has keeps the
+        base's definition), numbering (renumbered so lists stay separate), footnotes, endnotes and comments. The
+        result keeps the base's settings, theme, headers and footers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ComposeRequest'}
+      responses:
+        '200':
+          description: The composed document
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ComposeResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /docx/split:
+    post:
+      operationId: splitDocx
+      summary: Split a Word document into several at headings, page breaks or section breaks
+      description: |
+        Cuts the body before every paragraph of heading level 1 to level (at heading), before every paragraph that
+        starts with or follows a manual page break (at page_break), or after every section break (at section).
+        Content before the first cut is the first document unless it is empty. Each document keeps the styles,
+        numbering, settings, theme, headers and footers, the section properties in force where it ends, and only
+        the images, footnotes, endnotes, comments and relationships its own body uses.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SplitRequest'}
+      responses:
+        '200':
+          description: The documents in order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SplitResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /sanitize:
+    post:
+      operationId: sanitize
+      summary: Strip macros, external references and embedded objects from Office documents
+      description: |
+        macros: VBA projects (vbaProject.bin, vbaData.xml), Excel 4.0 macro sheets and international macro sheets,
+        and ribbon customizations (customUI, whose callbacks call macros); a macro-enabled package becomes the plain
+        one (docm to docx, xlsm to xlsx, pptm to pptx, vsdm to vsdx, templates alike) and extension says the new file
+        extension.
+        external: every reference that makes an application fetch something from outside the file when it opens or
+        refreshes it: external relationships other than hyperlinks (attached templates, linked images and media,
+        frames, subdocuments, OLE links), Excel external workbook links (formulas that point into them keep their
+        cached values without the formula), data connections and query tables, and Word fields that fetch or run
+        (DDE, DDEAUTO, INCLUDETEXT, INCLUDEPICTURE, LINK, IMPORT), which keep their last result as plain text.
+        embedded: OLE objects and embedded packages (their preview picture is dropped with them), ActiveX controls.
+        hyperlinks: links the reader must click; their text stays. Not removed unless asked.
+        Images, charts and diagrams are not objects in this sense and stay; image metadata is the image Gear's.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SanitizeRequest'}
+      responses:
+        '200':
+          description: One result per file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: '#/components/schemas/CleanResult'}
+        default: {$ref: '#/components/responses/Problem'}
+  /remove-hidden:
+    post:
+      operationId: removeHidden
+      summary: Remove metadata, tracked changes, comments and hidden content from Office documents
+      description: |
+        metadata: the core, extended and custom document properties (author, last modified by, company, manager,
+        template, title, subject, keywords and the rest; the dates and the application name stay), custom XML data
+        parts, Word document variables and the thumbnail.
+        revisions: accepts every tracked change (as acceptRevisions).
+        comments: comments, their replies, authors and anchors; Excel notes and threaded comments; PowerPoint
+        comments and comment authors.
+        hidden: Word hidden text; Excel hidden and very hidden sheets (formulas that point into them keep their
+        cached values without the formula) and the cells of hidden rows and columns (the rows and columns stay,
+        empty); PowerPoint hidden slides.
+        notes: PowerPoint speaker notes.
+        personal: the editing session IDs (rsid) Word records, and Word's setting that removes personal information
+        on save is turned on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RemoveHiddenRequest'}
+      responses:
+        '200':
+          description: One result per file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: '#/components/schemas/CleanResult'}
+        default: {$ref: '#/components/responses/Problem'}
 components:
   responses:
     Problem:
@@ -26,3 +300,534 @@ components:
           type: boolean
           description: True when the same request may succeed later (unavailable, timed out); false when it never will
         detail: {type: string}
+    File:
+      type: string
+      maxLength: 140000000
+      description: An Office file in base64 (at most 100 MiB; the configured file_bytes limits it further)
+    Files:
+      type: array
+      minItems: 1
+      maxItems: 10
+      items: {$ref: '#/components/schemas/File'}
+    FilesRequest:
+      type: object
+      required: [files]
+      properties:
+        files: {$ref: '#/components/schemas/Files'}
+    FileProblem:
+      type: string
+      description: |
+        not_package: not a ZIP file, or a ZIP file without [Content_Types].xml. encrypted: a password-protected
+        document (an OLE compound file holding an EncryptedPackage stream). legacy: a binary Office file (an OLE
+        compound file: doc, xls, ppt, vsd). kind: a package of another kind than the operation takes (a workbook
+        given to readDocx, an xlsb). too_large: larger than file_bytes, or parts declaring or inflating to more than
+        unpacked_bytes. too_many_parts: more ZIP entries than parts. ratio: a part inflating to more than ratio times
+        its compressed size. part_name: a ZIP entry name that is not a valid OPC part name or repeats another.
+        dtd: an XML part with a document type declaration. malformed: a damaged ZIP entry, XML that does not parse,
+        or a required part or relationship missing. marker: (composeDocx) no paragraph of the base has the marker
+        as its whole text.
+      x-extensible-enum: [not_package, encrypted, legacy, kind, too_large, too_many_parts, ratio, part_name, dtd, malformed, marker]
+    Image:
+      type: object
+      required: [part, content_type, size, sha256]
+      properties:
+        part: {type: string, description: The part name, for example /word/media/image1.png}
+        content_type: {type: string}
+        size: {type: integer, format: int64, description: Bytes}
+        sha256: {type: string, description: SHA-256 of the image bytes, lowercase hexadecimal}
+        data: {type: string, description: The image in base64, when the request asks for images}
+    ImageRef:
+      type: object
+      required: [part]
+      properties:
+        part: {type: string, description: The image's part name, as in images; empty for a linked image that is not in the package}
+        name: {type: string, description: The drawing's name}
+        description: {type: string, description: The alternative text}
+    ReadDocxRequest:
+      type: object
+      required: [files]
+      properties:
+        files: {$ref: '#/components/schemas/Files'}
+        images:
+          type: boolean
+          default: false
+          description: Give each image's bytes in images[].data
+    DocxResult:
+      type: object
+      required: [valid, problems]
+      properties:
+        valid: {type: boolean}
+        problems:
+          type: array
+          items: {$ref: '#/components/schemas/FileProblem'}
+        body:
+          type: array
+          items: {$ref: '#/components/schemas/Block'}
+        headers:
+          type: array
+          description: Header parts in the order the sections first refer to them
+          items: {$ref: '#/components/schemas/Story'}
+        footers:
+          type: array
+          items: {$ref: '#/components/schemas/Story'}
+        footnotes:
+          type: array
+          items: {$ref: '#/components/schemas/Note'}
+        endnotes:
+          type: array
+          items: {$ref: '#/components/schemas/Note'}
+        comments:
+          type: array
+          items: {$ref: '#/components/schemas/Comment'}
+        revisions:
+          type: array
+          items: {$ref: '#/components/schemas/Revision'}
+        images:
+          type: array
+          description: Every image part the document's stories use, in the order first used
+          items: {$ref: '#/components/schemas/Image'}
+    Block:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [paragraph, table]
+        text: {type: string, description: (paragraph) Its text}
+        style: {type: string, description: (paragraph) The paragraph style ID}
+        heading:
+          type: integer
+          minimum: 1
+          maximum: 9
+          description: (paragraph) The heading level, from the outline level of the paragraph or its style (built-in Heading 1 to 9)
+        list_level:
+          type: integer
+          minimum: 0
+          maximum: 8
+          description: (paragraph) The list level of a numbered or bulleted paragraph
+        images:
+          type: array
+          description: (paragraph) The images drawn in it
+          items: {$ref: '#/components/schemas/ImageRef'}
+        comments:
+          type: array
+          description: (paragraph) IDs of the comments anchored in it
+          items: {type: string}
+        rows:
+          type: array
+          description: (table) Its rows
+          items: {$ref: '#/components/schemas/Row'}
+    Row:
+      type: object
+      required: [cells]
+      properties:
+        cells:
+          type: array
+          items: {$ref: '#/components/schemas/Cell'}
+    Cell:
+      type: object
+      required: [blocks, col_span]
+      properties:
+        blocks:
+          type: array
+          items: {$ref: '#/components/schemas/Block'}
+        col_span: {type: integer, minimum: 1, description: Grid columns the cell spans}
+        merged:
+          type: boolean
+          description: The cell continues the vertically merged cell above it (its blocks are empty)
+    Story:
+      type: object
+      required: [part, blocks]
+      properties:
+        part: {type: string}
+        blocks:
+          type: array
+          items: {$ref: '#/components/schemas/Block'}
+    Note:
+      type: object
+      required: [id, blocks]
+      properties:
+        id: {type: string}
+        blocks:
+          type: array
+          items: {$ref: '#/components/schemas/Block'}
+    Comment:
+      type: object
+      required: [id, text]
+      properties:
+        id: {type: string}
+        author: {type: string}
+        initials: {type: string}
+        date: {type: string, description: As recorded (ISO 8601)}
+        text: {type: string, description: Its paragraphs joined by "\n"}
+        anchor: {type: string, description: The body text its range covers}
+    Revision:
+      type: object
+      required: [kind, text]
+      properties:
+        kind: {$ref: '#/components/schemas/RevisionKind'}
+        id: {type: string}
+        author: {type: string}
+        date: {type: string}
+        text: {type: string, description: The text inserted, deleted or moved}
+    RevisionKind:
+      type: string
+      description: |
+        insert, delete, move_from, move_to: text inserted, deleted or moved. format: a change of run formatting.
+        paragraph: a change of paragraph properties. paragraph_mark: an inserted or deleted paragraph mark (text
+        is empty; a deleted one joins the paragraph with the next on accepting). row_insert, row_delete,
+        cell_insert, cell_delete: table rows and cells. table: a change of table, row or cell properties.
+        section: a change of section properties. numbering: a change of list numbering.
+      x-extensible-enum: [insert, delete, move_from, move_to, format, paragraph, paragraph_mark, row_insert, row_delete, cell_insert, cell_delete, table, section, numbering]
+    ReadXlsxRequest:
+      type: object
+      required: [files]
+      properties:
+        files: {$ref: '#/components/schemas/Files'}
+        sheets:
+          type: array
+          maxItems: 100
+          description: Read only these sheets, by name; all when absent
+          items: {type: string, maxLength: 31}
+        rows:
+          type: object
+          description: The window of rows to give for each sheet; all rows when absent
+          properties:
+            first: {type: integer, minimum: 1, maximum: 1048576, default: 1}
+            count: {type: integer, minimum: 1, maximum: 1048576}
+        formulas:
+          type: boolean
+          default: true
+          description: Give formula text
+        styles:
+          type: boolean
+          default: false
+          description: Give each cell's style index and the workbook's styles
+    XlsxResult:
+      type: object
+      required: [valid, problems]
+      properties:
+        valid: {type: boolean}
+        problems:
+          type: array
+          items: {$ref: '#/components/schemas/FileProblem'}
+        date1904: {type: boolean, description: Serial dates count from 1904-01-01 instead of 1900}
+        sheets:
+          type: array
+          items: {$ref: '#/components/schemas/Sheet'}
+        defined_names:
+          type: array
+          items: {$ref: '#/components/schemas/DefinedName'}
+        styles:
+          type: array
+          description: The cell formats (cellXfs), indexed by Cell.style; when the request asks for styles
+          items: {$ref: '#/components/schemas/CellStyle'}
+    Sheet:
+      type: object
+      required: [name, state, merged, rows, more]
+      properties:
+        name: {type: string}
+        state:
+          type: string
+          enum: [visible, hidden, very_hidden]
+        kind:
+          type: string
+          description: worksheet; chartsheet, macrosheet and dialogsheet have no cells here
+          enum: [worksheet, chartsheet, macrosheet, dialogsheet]
+        dimension: {type: string, description: The used range the file declares, for example A1:D20}
+        merged:
+          type: array
+          items: {type: string, description: A merged range, for example A1:B2}
+        hidden_columns:
+          type: array
+          items: {type: string, description: A range of hidden columns, for example C:E}
+        rows:
+          type: array
+          items: {$ref: '#/components/schemas/XlsxRow'}
+        more: {type: boolean, description: Rows follow after the window}
+    XlsxRow:
+      type: object
+      required: [row, cells]
+      properties:
+        row: {type: integer, description: The row number, from 1}
+        hidden: {type: boolean}
+        cells:
+          type: array
+          items: {$ref: '#/components/schemas/XlsxCell'}
+    XlsxCell:
+      type: object
+      required: [ref, type]
+      properties:
+        ref: {type: string, description: The cell reference, for example B3}
+        type:
+          type: string
+          enum: [number, string, boolean, error, empty]
+          description: empty is a cell without a value, kept for its style or formula
+        value: {type: string, description: "As stored: the decimal text of a number, the text of a string, 1 or 0, the error code (#DIV/0!)"}
+        formula: {type: string, description: The formula text without "="}
+        date: {type: string, description: "When the number format is a date or time format: the value as an ISO 8601 date, date-time or time (YYYY-MM-DD, YYYY-MM-DDThh:mm:ss, hh:mm:ss), to the second"}
+        style: {type: integer, description: Index into styles, when the request asks for styles}
+    DefinedName:
+      type: object
+      required: [name, value]
+      properties:
+        name: {type: string}
+        sheet: {type: string, description: The sheet a local name belongs to}
+        hidden: {type: boolean}
+        value: {type: string}
+    CellStyle:
+      type: object
+      required: [number_format]
+      properties:
+        number_format: {type: string, description: The format code, built-in formats as their code}
+        font: {$ref: '#/components/schemas/Font'}
+        fill: {$ref: '#/components/schemas/Color'}
+        horizontal: {type: string, description: The horizontal alignment as stored (left, center, right, fill, justify, …)}
+        vertical: {type: string}
+        wrap: {type: boolean}
+    Font:
+      type: object
+      properties:
+        name: {type: string}
+        size: {type: string, description: Points, as stored}
+        bold: {type: boolean}
+        italic: {type: boolean}
+        underline: {type: string, description: single, double, singleAccounting, doubleAccounting}
+        strike: {type: boolean}
+        color: {$ref: '#/components/schemas/Color'}
+    Color:
+      type: object
+      description: One of rgb, theme or indexed, as stored
+      properties:
+        rgb: {type: string, description: AARRGGBB}
+        theme: {type: integer}
+        indexed: {type: integer}
+        tint: {type: string}
+    ReadPptxRequest:
+      type: object
+      required: [files]
+      properties:
+        files: {$ref: '#/components/schemas/Files'}
+        images:
+          type: boolean
+          default: false
+          description: Give each image's bytes in images[].data
+    PptxResult:
+      type: object
+      required: [valid, problems]
+      properties:
+        valid: {type: boolean}
+        problems:
+          type: array
+          items: {$ref: '#/components/schemas/FileProblem'}
+        slides:
+          type: array
+          items: {$ref: '#/components/schemas/Slide'}
+        images:
+          type: array
+          items: {$ref: '#/components/schemas/Image'}
+    Slide:
+      type: object
+      required: [number, hidden, shapes, notes]
+      properties:
+        number: {type: integer, description: Position in the presentation, from 1}
+        hidden: {type: boolean}
+        layout: {type: string, description: The name of the slide's layout}
+        title: {type: string}
+        shapes:
+          type: array
+          items: {$ref: '#/components/schemas/Shape'}
+        notes:
+          type: array
+          description: The speaker notes, paragraph by paragraph
+          items: {type: string}
+    Shape:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        placeholder: {type: string, description: The placeholder type (title, ctrTitle, body, subTitle, …); obj, the default of ISO/IEC 29500-1 19.7.10, for a placeholder without one}
+        paragraphs:
+          type: array
+          items: {$ref: '#/components/schemas/TextParagraph'}
+        table:
+          type: array
+          description: The cell text of a table, row by row
+          items:
+            type: array
+            items: {type: string}
+        image: {$ref: '#/components/schemas/ImageRef'}
+    TextParagraph:
+      type: object
+      required: [text, level]
+      properties:
+        text: {type: string}
+        level: {type: integer, minimum: 0, maximum: 8}
+    VsdxResult:
+      type: object
+      required: [valid, problems]
+      properties:
+        valid: {type: boolean}
+        problems:
+          type: array
+          items: {$ref: '#/components/schemas/FileProblem'}
+        pages:
+          type: array
+          items: {$ref: '#/components/schemas/Page'}
+    Page:
+      type: object
+      required: [name, background, shapes, connects]
+      properties:
+        name: {type: string}
+        background: {type: boolean}
+        shapes:
+          type: array
+          items: {$ref: '#/components/schemas/VsdxShape'}
+        connects:
+          type: array
+          items: {$ref: '#/components/schemas/Connect'}
+    VsdxShape:
+      type: object
+      required: [id, text]
+      properties:
+        id: {type: string}
+        parent: {type: string, description: The ID of the group it is in}
+        name: {type: string}
+        master: {type: string, description: The name of its master}
+        text: {type: string}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/ShapeData'}
+    ShapeData:
+      type: object
+      required: [name, value]
+      properties:
+        name: {type: string}
+        label: {type: string}
+        value: {type: string}
+    Connect:
+      type: object
+      required: [from, to]
+      properties:
+        from: {type: string, description: The connector's shape ID}
+        to: {type: string, description: The ID of the shape it is glued to}
+    AcceptResult:
+      type: object
+      required: [valid, problems]
+      properties:
+        valid: {type: boolean}
+        problems:
+          type: array
+          items: {$ref: '#/components/schemas/FileProblem'}
+        file: {type: string, description: The document in base64}
+        accepted: {type: integer, description: The tracked changes accepted}
+    ComposeRequest:
+      type: object
+      required: [base, parts]
+      properties:
+        base: {$ref: '#/components/schemas/File'}
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [file]
+            properties:
+              file: {$ref: '#/components/schemas/File'}
+              marker: {type: string, minLength: 1, maxLength: 1000}
+              break:
+                type: string
+                enum: [page, section, none]
+                description: Before an appended part, page when absent; not with marker
+    InputProblem:
+      type: object
+      required: [file, problem]
+      properties:
+        file: {type: integer, description: 0 for base, 1 for the first part, and so on}
+        problem: {$ref: '#/components/schemas/FileProblem'}
+    ComposeResult:
+      type: object
+      required: [valid, problems]
+      properties:
+        valid: {type: boolean}
+        problems:
+          type: array
+          items: {$ref: '#/components/schemas/InputProblem'}
+        file: {type: string, description: The document in base64}
+    SplitRequest:
+      type: object
+      required: [file, at]
+      properties:
+        file: {$ref: '#/components/schemas/File'}
+        at:
+          type: string
+          enum: [heading, page_break, section]
+        level:
+          type: integer
+          minimum: 1
+          maximum: 9
+          default: 1
+          description: With at heading, the deepest heading level that cuts
+    SplitResult:
+      type: object
+      required: [valid, problems]
+      properties:
+        valid: {type: boolean}
+        problems:
+          type: array
+          items: {$ref: '#/components/schemas/FileProblem'}
+        files:
+          type: array
+          items: {type: string, description: A document in base64}
+    SanitizeRequest:
+      type: object
+      required: [files]
+      properties:
+        files: {$ref: '#/components/schemas/Files'}
+        remove:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: What to remove; macros, external and embedded when absent
+          items:
+            type: string
+            enum: [macros, external, embedded, hyperlinks]
+    RemoveHiddenRequest:
+      type: object
+      required: [files]
+      properties:
+        files: {$ref: '#/components/schemas/Files'}
+        remove:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: What to remove; all when absent
+          items:
+            type: string
+            enum: [metadata, revisions, comments, hidden, notes, personal]
+    CleanResult:
+      type: object
+      required: [valid, problems]
+      properties:
+        valid: {type: boolean}
+        problems:
+          type: array
+          items: {$ref: '#/components/schemas/FileProblem'}
+        file: {type: string, description: The cleaned file in base64}
+        extension: {type: string, description: The file extension the cleaned file should have, without the dot (docx for a docm whose macros were removed)}
+        removed:
+          type: array
+          description: What was removed, by kind and part
+          items: {$ref: '#/components/schemas/Removed'}
+    Removed:
+      type: object
+      required: [kind, part, count]
+      properties:
+        kind: {$ref: '#/components/schemas/RemovedKind'}
+        part: {type: string, description: The part removed, or the part items were removed from}
+        count: {type: integer, description: Items removed from the part; 1 for a whole part}
+    RemovedKind:
+      type: string
+      description: The kind asked for (macros, external, embedded, hyperlinks, metadata, revisions, comments, hidden, notes, personal)
+      x-extensible-enum: [macros, external, embedded, hyperlinks, metadata, revisions, comments, hidden, notes, personal]

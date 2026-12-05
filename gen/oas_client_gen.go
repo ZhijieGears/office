@@ -4,8 +4,20 @@ package gen
 
 import (
 	"context"
+	"io"
 	"net/url"
 	"strings"
+	"time"
+
+	"github.com/go-faster/errors"
+	ht "github.com/ogen-go/ogen/http"
+	"github.com/ogen-go/ogen/otelogen"
+	"github.com/ogen-go/ogen/uri"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	semconv "go.opentelemetry.io/otel/semconv/v1.39.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func trimTrailingSlashes(u *url.URL) {
@@ -15,6 +27,108 @@ func trimTrailingSlashes(u *url.URL) {
 
 // Invoker invokes operations described by OpenAPI v3 specification.
 type Invoker interface {
+	// AcceptRevisions invokes acceptRevisions operation.
+	//
+	// Accepts every tracked change in the body, headers, footers, footnotes, endnotes and comments, as
+	// Word's Accept All Changes does: insertions and moved-to content stay, deletions and moved-from
+	// content go, a deleted paragraph mark joins its paragraph with the next one, inserted and deleted
+	// table rows and cells stay or go, and the recorded former properties of formatting changes are
+	// dropped. Comments stay; removing comments and other hidden information is removeHidden.
+	//
+	// POST /docx/accept-revisions
+	AcceptRevisions(ctx context.Context, request *FilesRequest) (*AcceptRevisionsOK, error)
+	// ComposeDocx invokes composeDocx operation.
+	//
+	// Starts from base and adds each part in order. A part without marker is appended at the end of the
+	// body, after a break (page by default; section starts a new section that keeps the part's own last
+	// section properties, page size and margins; none runs on). A part with marker replaces the first
+	// paragraph of the base body whose whole text equals the marker, with no break. The part's body comes
+	// with what it uses: images and other parts it relates to, hyperlinks, styles the base lacks (a style
+	// ID the base already has keeps the base's definition), numbering (renumbered so lists stay separate),
+	// footnotes, endnotes and comments. The result keeps the base's settings, theme, headers and footers.
+	//
+	// POST /docx/compose
+	ComposeDocx(ctx context.Context, request *ComposeRequest) (*ComposeResult, error)
+	// ReadDocx invokes readDocx operation.
+	//
+	// The body in order as paragraphs and tables (tables nest), with each paragraph's style, heading
+	// level, list level, images and comment anchors; headers, footers, footnotes and endnotes; comments;
+	// tracked changes; images. The text of a paragraph is the text as it reads with every tracked change
+	// accepted: inserted and moved-to text is in it, deleted and moved-from text is not (revisions lists
+	// both). Tabs are "\t", breaks "\n", other run content such as fields gives the text of its result.
+	//
+	// POST /docx/read
+	ReadDocx(ctx context.Context, request *ReadDocxRequest) (*ReadDocxOK, error)
+	// ReadPptx invokes readPptx operation.
+	//
+	// The slides in presentation order, each with its shapes in drawing order (groups flattened): the text
+	// of text shapes paragraph by paragraph with the indent level, the cell text of tables, the image of
+	// pictures; the title (the title placeholder's text) and the speaker notes.
+	//
+	// POST /pptx/read
+	ReadPptx(ctx context.Context, request *ReadPptxRequest) (*ReadPptxOK, error)
+	// ReadVsdx invokes readVsdx operation.
+	//
+	// The pages in order, each with its shapes (groups flattened, parent given): the shape's ID, name,
+	// master, text and shape data; and the connections between shapes (glue of a connector's ends) as from
+	// and to shape IDs. Shape data and the master name come from the shape or, when it does not set them,
+	// from its master.
+	//
+	// POST /vsdx/read
+	ReadVsdx(ctx context.Context, request *FilesRequest) (*ReadVsdxOK, error)
+	// ReadXlsx invokes readXlsx operation.
+	//
+	// Each sheet's cells row by row as stored, with each cell's type, its value as stored (numbers as the
+	// decimal text in the file, never converted to binary floating point), the formula text (shared
+	// formulas given for every cell they cover, their relative references shifted), the date of a number
+	// formatted as a date, and its style index into styles. Sheets are read as a stream: only the rows of
+	// the window rows.first to rows.first + rows.count - 1 are kept, and reading a sheet stops after the
+	// window, so a large sheet is read page by page with memory for one page and the shared strings.
+	//
+	// POST /xlsx/read
+	ReadXlsx(ctx context.Context, request *ReadXlsxRequest) (*ReadXlsxOK, error)
+	// RemoveHidden invokes removeHidden operation.
+	//
+	// Metadata: the core, extended and custom document properties (author, last modified by, company,
+	// manager, template, title, subject, keywords and the rest; the dates and the application name stay),
+	// custom XML data parts, Word document variables and the thumbnail. revisions: accepts every tracked
+	// change (as acceptRevisions). comments: comments, their replies, authors and anchors; Excel notes and
+	// threaded comments; PowerPoint comments and comment authors. hidden: Word hidden text; Excel hidden
+	// and very hidden sheets (formulas that point into them keep their cached values without the formula)
+	// and the cells of hidden rows and columns (the rows and columns stay, empty); PowerPoint hidden
+	// slides. notes: PowerPoint speaker notes. personal: the editing session IDs (rsid) Word records, and
+	// Word's setting that removes personal information on save is turned on.
+	//
+	// POST /remove-hidden
+	RemoveHidden(ctx context.Context, request *RemoveHiddenRequest) (*RemoveHiddenOK, error)
+	// Sanitize invokes sanitize operation.
+	//
+	// Macros: VBA projects (vbaProject.bin, vbaData.xml), Excel 4.0 macro sheets and international macro
+	// sheets, and ribbon customizations (customUI, whose callbacks call macros); a macro-enabled package
+	// becomes the plain one (docm to docx, xlsm to xlsx, pptm to pptx, vsdm to vsdx, templates alike) and
+	// extension says the new file extension. external: every reference that makes an application fetch
+	// something from outside the file when it opens or refreshes it: external relationships other than
+	// hyperlinks (attached templates, linked images and media, frames, subdocuments, OLE links), Excel
+	// external workbook links (formulas that point into them keep their cached values without the
+	// formula), data connections and query tables, and Word fields that fetch or run (DDE, DDEAUTO,
+	// INCLUDETEXT, INCLUDEPICTURE, LINK, IMPORT), which keep their last result as plain text. embedded:
+	// OLE objects and embedded packages (their preview picture is dropped with them), ActiveX controls.
+	// hyperlinks: links the reader must click; their text stays. Not removed unless asked. Images, charts
+	// and diagrams are not objects in this sense and stay; image metadata is the image Gear's.
+	//
+	// POST /sanitize
+	Sanitize(ctx context.Context, request *SanitizeRequest) (*SanitizeOK, error)
+	// SplitDocx invokes splitDocx operation.
+	//
+	// Cuts the body before every paragraph of heading level 1 to level (at heading), before every
+	// paragraph that starts with or follows a manual page break (at page_break), or after every section
+	// break (at section). Content before the first cut is the first document unless it is empty. Each
+	// document keeps the styles, numbering, settings, theme, headers and footers, the section properties
+	// in force where it ends, and only the images, footnotes, endnotes, comments and relationships its own
+	// body uses.
+	//
+	// POST /docx/split
+	SplitDocx(ctx context.Context, request *SplitRequest) (*SplitResult, error)
 }
 
 // Client implements OAS client.
@@ -54,4 +168,799 @@ func (c *Client) requestURL(ctx context.Context) *url.URL {
 		return c.serverURL
 	}
 	return u
+}
+
+// AcceptRevisions invokes acceptRevisions operation.
+//
+// Accepts every tracked change in the body, headers, footers, footnotes, endnotes and comments, as
+// Word's Accept All Changes does: insertions and moved-to content stay, deletions and moved-from
+// content go, a deleted paragraph mark joins its paragraph with the next one, inserted and deleted
+// table rows and cells stay or go, and the recorded former properties of formatting changes are
+// dropped. Comments stay; removing comments and other hidden information is removeHidden.
+//
+// POST /docx/accept-revisions
+func (c *Client) AcceptRevisions(ctx context.Context, request *FilesRequest) (*AcceptRevisionsOK, error) {
+	res, err := c.sendAcceptRevisions(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendAcceptRevisions(ctx context.Context, request *FilesRequest) (res *AcceptRevisionsOK, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("acceptRevisions"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/docx/accept-revisions"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, AcceptRevisionsOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/docx/accept-revisions"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeAcceptRevisionsRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeAcceptRevisionsResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ComposeDocx invokes composeDocx operation.
+//
+// Starts from base and adds each part in order. A part without marker is appended at the end of the
+// body, after a break (page by default; section starts a new section that keeps the part's own last
+// section properties, page size and margins; none runs on). A part with marker replaces the first
+// paragraph of the base body whose whole text equals the marker, with no break. The part's body comes
+// with what it uses: images and other parts it relates to, hyperlinks, styles the base lacks (a style
+// ID the base already has keeps the base's definition), numbering (renumbered so lists stay separate),
+// footnotes, endnotes and comments. The result keeps the base's settings, theme, headers and footers.
+//
+// POST /docx/compose
+func (c *Client) ComposeDocx(ctx context.Context, request *ComposeRequest) (*ComposeResult, error) {
+	res, err := c.sendComposeDocx(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendComposeDocx(ctx context.Context, request *ComposeRequest) (res *ComposeResult, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("composeDocx"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/docx/compose"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ComposeDocxOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/docx/compose"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeComposeDocxRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeComposeDocxResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ReadDocx invokes readDocx operation.
+//
+// The body in order as paragraphs and tables (tables nest), with each paragraph's style, heading
+// level, list level, images and comment anchors; headers, footers, footnotes and endnotes; comments;
+// tracked changes; images. The text of a paragraph is the text as it reads with every tracked change
+// accepted: inserted and moved-to text is in it, deleted and moved-from text is not (revisions lists
+// both). Tabs are "\t", breaks "\n", other run content such as fields gives the text of its result.
+//
+// POST /docx/read
+func (c *Client) ReadDocx(ctx context.Context, request *ReadDocxRequest) (*ReadDocxOK, error) {
+	res, err := c.sendReadDocx(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendReadDocx(ctx context.Context, request *ReadDocxRequest) (res *ReadDocxOK, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("readDocx"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/docx/read"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ReadDocxOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/docx/read"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeReadDocxRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeReadDocxResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ReadPptx invokes readPptx operation.
+//
+// The slides in presentation order, each with its shapes in drawing order (groups flattened): the text
+// of text shapes paragraph by paragraph with the indent level, the cell text of tables, the image of
+// pictures; the title (the title placeholder's text) and the speaker notes.
+//
+// POST /pptx/read
+func (c *Client) ReadPptx(ctx context.Context, request *ReadPptxRequest) (*ReadPptxOK, error) {
+	res, err := c.sendReadPptx(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendReadPptx(ctx context.Context, request *ReadPptxRequest) (res *ReadPptxOK, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("readPptx"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/pptx/read"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ReadPptxOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/pptx/read"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeReadPptxRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeReadPptxResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ReadVsdx invokes readVsdx operation.
+//
+// The pages in order, each with its shapes (groups flattened, parent given): the shape's ID, name,
+// master, text and shape data; and the connections between shapes (glue of a connector's ends) as from
+// and to shape IDs. Shape data and the master name come from the shape or, when it does not set them,
+// from its master.
+//
+// POST /vsdx/read
+func (c *Client) ReadVsdx(ctx context.Context, request *FilesRequest) (*ReadVsdxOK, error) {
+	res, err := c.sendReadVsdx(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendReadVsdx(ctx context.Context, request *FilesRequest) (res *ReadVsdxOK, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("readVsdx"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/vsdx/read"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ReadVsdxOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/vsdx/read"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeReadVsdxRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeReadVsdxResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ReadXlsx invokes readXlsx operation.
+//
+// Each sheet's cells row by row as stored, with each cell's type, its value as stored (numbers as the
+// decimal text in the file, never converted to binary floating point), the formula text (shared
+// formulas given for every cell they cover, their relative references shifted), the date of a number
+// formatted as a date, and its style index into styles. Sheets are read as a stream: only the rows of
+// the window rows.first to rows.first + rows.count - 1 are kept, and reading a sheet stops after the
+// window, so a large sheet is read page by page with memory for one page and the shared strings.
+//
+// POST /xlsx/read
+func (c *Client) ReadXlsx(ctx context.Context, request *ReadXlsxRequest) (*ReadXlsxOK, error) {
+	res, err := c.sendReadXlsx(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendReadXlsx(ctx context.Context, request *ReadXlsxRequest) (res *ReadXlsxOK, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("readXlsx"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/xlsx/read"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ReadXlsxOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/xlsx/read"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeReadXlsxRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeReadXlsxResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// RemoveHidden invokes removeHidden operation.
+//
+// Metadata: the core, extended and custom document properties (author, last modified by, company,
+// manager, template, title, subject, keywords and the rest; the dates and the application name stay),
+// custom XML data parts, Word document variables and the thumbnail. revisions: accepts every tracked
+// change (as acceptRevisions). comments: comments, their replies, authors and anchors; Excel notes and
+// threaded comments; PowerPoint comments and comment authors. hidden: Word hidden text; Excel hidden
+// and very hidden sheets (formulas that point into them keep their cached values without the formula)
+// and the cells of hidden rows and columns (the rows and columns stay, empty); PowerPoint hidden
+// slides. notes: PowerPoint speaker notes. personal: the editing session IDs (rsid) Word records, and
+// Word's setting that removes personal information on save is turned on.
+//
+// POST /remove-hidden
+func (c *Client) RemoveHidden(ctx context.Context, request *RemoveHiddenRequest) (*RemoveHiddenOK, error) {
+	res, err := c.sendRemoveHidden(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendRemoveHidden(ctx context.Context, request *RemoveHiddenRequest) (res *RemoveHiddenOK, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("removeHidden"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/remove-hidden"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, RemoveHiddenOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/remove-hidden"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeRemoveHiddenRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeRemoveHiddenResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// Sanitize invokes sanitize operation.
+//
+// Macros: VBA projects (vbaProject.bin, vbaData.xml), Excel 4.0 macro sheets and international macro
+// sheets, and ribbon customizations (customUI, whose callbacks call macros); a macro-enabled package
+// becomes the plain one (docm to docx, xlsm to xlsx, pptm to pptx, vsdm to vsdx, templates alike) and
+// extension says the new file extension. external: every reference that makes an application fetch
+// something from outside the file when it opens or refreshes it: external relationships other than
+// hyperlinks (attached templates, linked images and media, frames, subdocuments, OLE links), Excel
+// external workbook links (formulas that point into them keep their cached values without the
+// formula), data connections and query tables, and Word fields that fetch or run (DDE, DDEAUTO,
+// INCLUDETEXT, INCLUDEPICTURE, LINK, IMPORT), which keep their last result as plain text. embedded:
+// OLE objects and embedded packages (their preview picture is dropped with them), ActiveX controls.
+// hyperlinks: links the reader must click; their text stays. Not removed unless asked. Images, charts
+// and diagrams are not objects in this sense and stay; image metadata is the image Gear's.
+//
+// POST /sanitize
+func (c *Client) Sanitize(ctx context.Context, request *SanitizeRequest) (*SanitizeOK, error) {
+	res, err := c.sendSanitize(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendSanitize(ctx context.Context, request *SanitizeRequest) (res *SanitizeOK, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("sanitize"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/sanitize"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, SanitizeOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/sanitize"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeSanitizeRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeSanitizeResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// SplitDocx invokes splitDocx operation.
+//
+// Cuts the body before every paragraph of heading level 1 to level (at heading), before every
+// paragraph that starts with or follows a manual page break (at page_break), or after every section
+// break (at section). Content before the first cut is the first document unless it is empty. Each
+// document keeps the styles, numbering, settings, theme, headers and footers, the section properties
+// in force where it ends, and only the images, footnotes, endnotes, comments and relationships its own
+// body uses.
+//
+// POST /docx/split
+func (c *Client) SplitDocx(ctx context.Context, request *SplitRequest) (*SplitResult, error) {
+	res, err := c.sendSplitDocx(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendSplitDocx(ctx context.Context, request *SplitRequest) (res *SplitResult, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("splitDocx"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/docx/split"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, SplitDocxOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/docx/split"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeSplitDocxRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeSplitDocxResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
 }

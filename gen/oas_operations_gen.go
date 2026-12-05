@@ -5,4 +5,14 @@ package gen
 // OperationName is the ogen operation name
 type OperationName = string
 
-const ()
+const (
+	AcceptRevisionsOperation OperationName = "AcceptRevisions"
+	ComposeDocxOperation     OperationName = "ComposeDocx"
+	ReadDocxOperation        OperationName = "ReadDocx"
+	ReadPptxOperation        OperationName = "ReadPptx"
+	ReadVsdxOperation        OperationName = "ReadVsdx"
+	ReadXlsxOperation        OperationName = "ReadXlsx"
+	RemoveHiddenOperation    OperationName = "RemoveHidden"
+	SanitizeOperation        OperationName = "Sanitize"
+	SplitDocxOperation       OperationName = "SplitDocx"
+)
