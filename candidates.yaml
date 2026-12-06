@@ -1,5 +1,7 @@
 # The record of launchpad docs/platform/gears.md section 2.3, in the fields of devkit's README (candidates.yaml).
 lang: go
+load:
+  all: {ns: [137965], mem: [5720]}
 functions:
   docx 内容与结构：段落、标题层级、表格、图片、批注、修订:
   - part: docx 读取
@@ -264,8 +266,8 @@ functions:
       - OSV
       - kb知识库
     candidates:
-    - {own: true, lang: go, uses: [archive/zip、encoding/xml（Go 1.27.4 标准库）], cases: 2/2, ns: [55328581, 57347378], cpu: [85222000, 86495889], alloc: [46424080, 46424077], mem: [586960], chosen: true, why: '两种读法都对（2/2）；读 20000 行整张约 55 ms、分配约 46 MB，excelize 约 420 ms、244 MB'}
-    - {name: excelize, project: 'https://github.com/qax-os/excelize', version: 2.11.1, lang: go, license: BSD-3-Clause, fit: {extras: 写工作簿、算公式、图表、数据透视表, released: '2026-11-02', commits: 147, license_use: project, deploy: 进程内，纯 Go 模块（带 xuri/efp、xuri/nfp 与 golang.org/x/net）, vulns: none}, roles: [measured, reference], cases: 2/2, ns: [431228086, 391653144], cpu: [577156250, 526196750], alloc: [243591996, 243591874], mem: [663704], out: slower, why: '整张读约慢 7.7 倍（约 420 ms 对 55 ms）、分配约 5.2 倍（244 MB 对 46 MB）；xlsx 读取里另有 9 个用例不过，压缩炸弹照常整个解开'}
+    - {own: true, lang: go, uses: [archive/zip、encoding/xml（Go 1.27.4 标准库）], cases: 2/2, ns: [58039071, 52988885], cpu: [81093056, 75433250], alloc: [46424421, 46424853], mem: [118680], chosen: true, why: '两种读法都对（2/2）；读 20000 行整张约 55 ms、分配约 46 MB，excelize 约 420 ms、244 MB'}
+    - {name: excelize, project: 'https://github.com/qax-os/excelize', version: 2.11.1, lang: go, license: BSD-3-Clause, fit: {extras: 写工作簿、算公式、图表、数据透视表, released: '2026-11-02', commits: 147, license_use: project, deploy: 进程内，纯 Go 模块（带 xuri/efp、xuri/nfp 与 golang.org/x/net）, vulns: none}, roles: [measured, reference], out: slower, cases: 2/2, ns: [379166371, 402842641], cpu: [476282750, 500541250], alloc: [243593236, 243593456], mem: [817016], why: '整张读约慢 7.7 倍（约 420 ms 对 55 ms）、分配约 5.2 倍（244 MB 对 46 MB）；xlsx 读取里另有 9 个用例不过，压缩炸弹照常整个解开'}
     - {name: calamine, project: 'https://github.com/tafia/calamine', version: 0.39.0, lang: rust, license: MIT, fit: {extras: 也读 xls、xlsb、ods, released: '2026-11-29', commits: 157, license_use: project, deploy: Rust 原生；进 Go 要 WASM（wazero）或 cgo, vulns: none}, why: 只在 xlsx 读取的用例上原生测；这里的文件在 Go 的对比程序里生成}
     - {name: python-calamine, project: 'https://github.com/dimastbk/python-calamine', version: 0.10.0, lang: python, license: MIT, fit: {extras: none, released: '2026-11-27', commits: 162, license_use: project, deploy: 子进程或单独的 Python 服务，要 CPython 3 运行时, vulns: none}, why: calamine 的 Python 绑定，同源的 calamine 已列为候选，原生测 calamine 即可}
     - {name: openpyxl, project: 'https://foss.heptapod.net/openpyxl/openpyxl', version: 3.1.5, lang: python, license: MIT, fit: {extras: 写工作簿、图表, released: '2024-06-28', commits: 0, license_use: project, deploy: 子进程或单独的 Python 服务，要 CPython 3 运行时, vulns: none}, why: 只在 xlsx 读取的用例上原生测；这里的文件在 Go 的对比程序里生成}
