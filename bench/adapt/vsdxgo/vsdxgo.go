@@ -52,11 +52,14 @@ func problemOf(err error) string {
 	return "malformed"
 }
 
+// Prepare takes the file out of a case, outside the timing.
+func Prepare(c map[string]any) any { return c["input"] }
+
 // ReadVsdx reads a case's drawing with vsdx-go v1.2.0 into the contract's result through its API: OpenBytes,
 // Page.Name, IsBackgroundPage, ChildShapes, Connects, Shape.Text and DataProperties (both follow the master).
 // DataProperties is a map keyed by label, so the rows come out sorted by name, not in the order of the sheet.
-func ReadVsdx(c map[string]any) any {
-	in, _ := c["input"].(string)
+func ReadVsdx(file any) any {
+	in, _ := file.(string)
 	data, err := base64.StdEncoding.DecodeString(in)
 	if err != nil {
 		return invalid("not_package")

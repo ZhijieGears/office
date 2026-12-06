@@ -1,3 +1,5 @@
+// Package own calls this Gear in process. A Prepare function turns a case into the generated request once,
+// outside the timing (devkit v0.13.0 README, bench/); the Run functions only call the operation.
 package own
 
 import (
@@ -6,9 +8,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -38,26 +40,15 @@ var gear = sync.OnceValue(func() *office.Gear {
 
 type request interface{ UnmarshalJSON([]byte) error }
 
-var requests sync.Map
-
-func requestOf[R any, P interface {
+func prepare[R any, P interface {
 	*R
 	request
-}](c map[string]any) P {
-	id := caseKey{reflect.TypeFor[R](), reflect.ValueOf(c).Pointer()}
-	if v, ok := requests.Load(id); ok {
-		if cached, ok := v.(cachedRequest[P]); ok {
-			return cached.request
-		}
-	}
-	body := map[string]any{}
-	if r, ok := c["request"]; ok {
-		body, _ = r.(map[string]any)
-	} else {
+}](c map[string]any) any {
+	body, ok := c["request"].(map[string]any)
+	if !ok {
+		body = map[string]any{}
 		if p, ok := c["params"].(map[string]any); ok {
-			for k, v := range p {
-				body[k] = v
-			}
+			maps.Copy(body, p)
 		}
 		body["files"] = []any{c["input"]}
 	}
@@ -65,71 +56,70 @@ func requestOf[R any, P interface {
 	if err != nil {
 		panic(err)
 	}
-	var r R
-	p := P(&r)
+	p := P(new(R))
 	if err := p.UnmarshalJSON(b); err != nil {
 		panic(err)
 	}
-	requests.Store(id, cachedRequest[P]{c, p})
 	return p
 }
 
-type cachedRequest[P any] struct {
-	alive   map[string]any
-	request P
-}
-
-type caseKey struct {
-	t reflect.Type
-	m uintptr
-}
+var (
+	PrepareReadDocx     = prepare[gen.ReadDocxRequest]
+	PrepareReadXlsx     = prepare[gen.ReadXlsxRequest]
+	PrepareReadPptx     = prepare[gen.ReadPptxRequest]
+	PrepareFiles        = prepare[gen.FilesRequest]
+	PrepareCompose      = prepare[gen.ComposeRequest]
+	PrepareSplit        = prepare[gen.SplitRequest]
+	PrepareSanitize     = prepare[gen.SanitizeRequest]
+	PrepareRemoveHidden = prepare[gen.RemoveHiddenRequest]
+)
 
 func first[T any](rs []T) *T { return &rs[0] }
 
 var ctx = context.Background()
 
-func ReadDocx(c map[string]any) any {
-	r, _ := gear().ReadDocx(ctx, requestOf[gen.ReadDocxRequest](c))
+func ReadDocx(in any) any {
+	r, _ := gear().ReadDocx(ctx, in.(*gen.ReadDocxRequest))
 	return first(r.Results)
 }
 
-func ReadXlsx(c map[string]any) any {
-	r, _ := gear().ReadXlsx(ctx, requestOf[gen.ReadXlsxRequest](c))
+func ReadXlsx(in any) any {
+	r, _ := gear().ReadXlsx(ctx, in.(*gen.ReadXlsxRequest))
 	return first(r.Results)
 }
 
-func ReadPptx(c map[string]any) any {
-	r, _ := gear().ReadPptx(ctx, requestOf[gen.ReadPptxRequest](c))
+func ReadPptx(in any) any {
+	r, _ := gear().ReadPptx(ctx, in.(*gen.ReadPptxRequest))
 	return first(r.Results)
 }
 
-func ReadVsdx(c map[string]any) any {
-	r, _ := gear().ReadVsdx(ctx, requestOf[gen.FilesRequest](c))
+func ReadVsdx(in any) any {
+	r, _ := gear().ReadVsdx(ctx, in.(*gen.FilesRequest))
 	return first(r.Results)
 }
 
-func Accept(c map[string]any) any {
-	r, _ := gear().AcceptRevisions(ctx, requestOf[gen.FilesRequest](c))
+func Accept(in any) any {
+	r, _ := gear().AcceptRevisions(ctx, in.(*gen.FilesRequest))
 	return first(r.Results)
 }
 
-func Compose(c map[string]any) any {
-	r, _ := gear().ComposeDocx(ctx, requestOf[gen.ComposeRequest](c))
+func Compose(in any) any {
+	r, _ := gear().ComposeDocx(ctx, in.(*gen.ComposeRequest))
 	return r
 }
 
-func Split(c map[string]any) any {
-	r, _ := gear().SplitDocx(ctx, requestOf[gen.SplitRequest](c))
+func Split(in any) any {
+	r, _ := gear().SplitDocx(ctx, in.(*gen.SplitRequest))
 	return r
 }
 
-func Sanitize(c map[string]any) any {
-	r, _ := gear().Sanitize(ctx, requestOf[gen.SanitizeRequest](c))
+func Sanitize(in any) any {
+	r, _ := gear().Sanitize(ctx, in.(*gen.SanitizeRequest))
 	return first(r.Results)
 }
 
-func RemoveHidden(c map[string]any) any {
-	r, _ := gear().RemoveHidden(ctx, requestOf[gen.RemoveHiddenRequest](c))
+func RemoveHidden(in any) any {
+	r, _ := gear().RemoveHidden(ctx, in.(*gen.RemoveHiddenRequest))
 	return first(r.Results)
 }
 
@@ -208,6 +198,5 @@ func describe(file string) map[string]any {
 
 // SanitizedFile is the cleaned file of a sanitize case, in base64, for the check with oletools 0.60.2 (bench/oletools).
 func SanitizedFile(c map[string]any) string {
-	r, _ := gear().Sanitize(ctx, requestOf[gen.SanitizeRequest](c))
-	return first(r.Results).File.Value
+	return Sanitize(PrepareSanitize(c)).(*gen.CleanResult).File.Value
 }

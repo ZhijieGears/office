@@ -1,4 +1,4 @@
-package compare
+package cases
 
 import (
 	"archive/zip"
@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/ZhijieGears/office/internal/casejson"
 )
 
 const (
@@ -81,7 +83,7 @@ func largeCase(note, file string, params map[string]any, first, last int, more b
 		params = map[string]any{}
 	}
 	c := map[string]any{
-		"note": note, "input": file, "params": params, "valid": true, "problems": []any{}, "date1904": false,
+		"note": note, "source": "reference", "input": file, "params": params, "valid": true, "problems": []any{}, "date1904": false,
 		"sheets": []any{sheet}, "defined_names": []any{},
 	}
 	b, err := json.Marshal(c)
@@ -89,7 +91,7 @@ func largeCase(note, file string, params map[string]any, first, last int, more b
 		panic(err)
 	}
 	var out map[string]any
-	if err := json.Unmarshal(b, &out); err != nil {
+	if err := casejson.Decode(b, &out); err != nil {
 		panic(err)
 	}
 	return out

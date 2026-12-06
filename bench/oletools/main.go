@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ZhijieGears/office/bench/footprint/cases"
-	"github.com/ZhijieGears/office/bench/own"
+	"github.com/ZhijieGears/office/bench/adapt/own"
+	"github.com/ZhijieGears/office/bench/cases"
 )
 
 func main() {
@@ -35,9 +35,17 @@ func main() {
 			})
 		}
 	} else {
-		for _, c := range cases.Read("sanitize.json")() {
-			if valid, _ := c.Case["valid"].(bool); valid {
-				inputs = append(inputs, c.Case)
+		src, err := cases.Of("消毒")
+		if err != nil {
+			fail(err)
+		}
+		all, _, err := src.Read("消毒", "..")
+		if err != nil {
+			fail(err)
+		}
+		for _, c := range all {
+			if valid, _ := c["valid"].(bool); valid {
+				inputs = append(inputs, c)
 			}
 		}
 	}

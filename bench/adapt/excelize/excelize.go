@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -71,12 +72,47 @@ func problemOf(err error) string {
 	return "malformed"
 }
 
+type input struct {
+	file         string
+	first, count int
+	formulas     bool
+	only         map[string]bool
+}
+
+// Prepare takes the file and the reading options out of a case, outside the timing.
+func Prepare(c map[string]any) any {
+	in := input{first: 1, formulas: true}
+	in.file, _ = c["input"].(string)
+	params, _ := c["params"].(map[string]any)
+	if v, ok := params["formulas"].(bool); ok {
+		in.formulas = v
+	}
+	if w, ok := params["rows"].(map[string]any); ok {
+		if v, ok := w["first"].(json.Number); ok {
+			n, _ := v.Int64()
+			in.first = int(n)
+		}
+		if v, ok := w["count"].(json.Number); ok {
+			n, _ := v.Int64()
+			in.count = int(n)
+		}
+	}
+	if l, ok := params["sheets"].([]any); ok {
+		in.only = map[string]bool{}
+		for _, s := range l {
+			n, _ := s.(string)
+			in.only[n] = true
+		}
+	}
+	return in
+}
+
 // ReadXlsx reads a case's workbook with excelize v2.11.1 into the contract's result: what excelize gives through
 // its API (GetSheetList, GetSheetVisible, Rows, GetCellType, GetCellFormula, GetMergeCells, GetRowVisible,
 // GetColVisible, GetDefinedName, GetWorkbookProps); its errors become not_package or malformed.
-func ReadXlsx(c map[string]any) any {
-	in, _ := c["input"].(string)
-	data, err := base64.StdEncoding.DecodeString(in)
+func ReadXlsx(prepared any) any {
+	in := prepared.(input)
+	data, err := base64.StdEncoding.DecodeString(in.file)
 	if err != nil {
 		return invalid("not_package")
 	}
@@ -85,28 +121,7 @@ func ReadXlsx(c map[string]any) any {
 		return invalid(problemOf(err))
 	}
 	defer func() { _ = f.Close() }()
-	params, _ := c["params"].(map[string]any)
-	formulas := true
-	if v, ok := params["formulas"].(bool); ok {
-		formulas = v
-	}
-	first, count := 1, 0
-	if w, ok := params["rows"].(map[string]any); ok {
-		if v, ok := w["first"].(float64); ok {
-			first = int(v)
-		}
-		if v, ok := w["count"].(float64); ok {
-			count = int(v)
-		}
-	}
-	var only map[string]bool
-	if l, ok := params["sheets"].([]any); ok {
-		only = map[string]bool{}
-		for _, s := range l {
-			n, _ := s.(string)
-			only[n] = true
-		}
-	}
+	first, count, formulas, only := in.first, in.count, in.formulas, in.only
 	props, err := f.GetWorkbookProps()
 	if err != nil {
 		return invalid("malformed")

@@ -1,12 +1,8 @@
 package main
 
 import (
-	"github.com/ZhijieGears/devkit/go/bench"
-
-	"github.com/ZhijieGears/office/bench/footprint/cases"
-	"github.com/ZhijieGears/office/bench/vsdxgo"
+	"github.com/ZhijieGears/office/bench/adapt/vsdxgo"
+	"github.com/ZhijieGears/office/bench/footprint/measure"
 )
 
-func main() {
-	bench.Footprint(cases.Read("read-vsdx.json"), func(c cases.Case) { vsdxgo.ReadVsdx(c.Case) })
-}
+func main() { measure.Run("vsdx 读取", vsdxgo.Prepare, vsdxgo.ReadVsdx) }

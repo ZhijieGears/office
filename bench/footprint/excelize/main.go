@@ -1,12 +1,8 @@
 package main
 
 import (
-	"github.com/ZhijieGears/devkit/go/bench"
-
-	"github.com/ZhijieGears/office/bench/excelize"
-	"github.com/ZhijieGears/office/bench/footprint/cases"
+	"github.com/ZhijieGears/office/bench/adapt/excelize"
+	"github.com/ZhijieGears/office/bench/footprint/measure"
 )
 
-func main() {
-	bench.Footprint(cases.Read("read-xlsx.json"), func(c cases.Case) { excelize.ReadXlsx(c.Case) })
-}
+func main() { measure.Run("xlsx 读取", excelize.Prepare, excelize.ReadXlsx) }

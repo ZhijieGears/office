@@ -28,23 +28,22 @@ func main() {
 		fail(err)
 	}
 	p := parts[0]
-	all, err := p.Cases("..")
+	all, echo, err := p.Cases("..")
 	if err != nil {
 		fail(err)
 	}
-	var cases []map[string]any
+	own := p.Candidates[p.OwnIndex()]
+	var cases []any
 	for _, s := range strings.Split(os.Args[2], ",") {
 		i, err := strconv.Atoi(s)
 		if err != nil || i < 0 || i >= len(all) {
 			fail(fmt.Errorf("bad index %q", s))
 		}
-		cases = append(cases, all[i])
-	}
-	own := p.Candidates[p.OwnIndex()]
-	for _, c := range cases {
-		if !p.Passes(own, c) {
-			fail(fmt.Errorf("own fails case %q", c["note"]))
+		in := own.Input(all[i])
+		if !p.Passes(own, in, all[i], echo) {
+			fail(fmt.Errorf("own fails case %q", all[i]["note"]))
 		}
+		cases = append(cases, in)
 	}
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
