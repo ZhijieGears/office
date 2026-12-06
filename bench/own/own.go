@@ -46,8 +46,8 @@ func requestOf[R any, P interface {
 }](c map[string]any) P {
 	id := caseKey{reflect.TypeFor[R](), reflect.ValueOf(c).Pointer()}
 	if v, ok := requests.Load(id); ok {
-		if cached, ok := v.(P); ok {
-			return cached
+		if cached, ok := v.(cachedRequest[P]); ok {
+			return cached.request
 		}
 	}
 	body := map[string]any{}
@@ -70,8 +70,13 @@ func requestOf[R any, P interface {
 	if err := p.UnmarshalJSON(b); err != nil {
 		panic(err)
 	}
-	requests.Store(id, p)
+	requests.Store(id, cachedRequest[P]{c, p})
 	return p
+}
+
+type cachedRequest[P any] struct {
+	alive   map[string]any
+	request P
 }
 
 type caseKey struct {
