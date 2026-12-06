@@ -297,7 +297,7 @@ fn main() {
         drop(cases);
         println!(
             "mem {}",
-            LIVE.load(Ordering::Relaxed).saturating_sub(before)
+            LIVE.load(Ordering::Relaxed) as i64 - before as i64
         );
     }
     let all = load();

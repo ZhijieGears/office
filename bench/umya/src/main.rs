@@ -264,7 +264,7 @@ fn main() {
             }
         }
         drop(cases);
-        println!("mem {}", LIVE.load(Ordering::Relaxed).saturating_sub(before));
+        println!("mem {}", LIVE.load(Ordering::Relaxed) as i64 - before as i64);
     }
     let all = load();
     let passed: Vec<usize> = (0..all.len()).filter(|&i| run(&all[i]) == want(&all[i])).collect();
