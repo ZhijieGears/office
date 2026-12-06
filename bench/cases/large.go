@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/ZhijieGears/office/internal/casejson"
 )
@@ -19,13 +18,13 @@ const (
 	largeWindow = 100
 )
 
-var largeXlsx = sync.OnceValue(func() []map[string]any {
+func largeXlsx() []map[string]any {
 	file := base64.StdEncoding.EncodeToString(largeWorkbook())
 	return []map[string]any{
 		largeCase("the whole sheet", file, nil, 1, largeRows, false),
 		largeCase("the first rows of the sheet", file, map[string]any{"rows": map[string]any{"first": 1, "count": largeWindow}}, 1, largeWindow, true),
 	}
-})
+}
 
 func largeValue(r, c int) string { return strconv.Itoa(r*largeCols + c) }
 

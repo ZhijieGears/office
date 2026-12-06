@@ -272,7 +272,7 @@ fn run(case: &Value) -> Value {
 
 fn want(case: &Value) -> Value {
     let mut m = case.as_object().cloned().unwrap_or_default();
-    for k in ["input", "params", "note"] {
+    for k in ["input", "params", "note", "source"] {
         m.remove(k);
     }
     Value::Object(m)

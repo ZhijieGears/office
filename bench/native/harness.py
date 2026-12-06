@@ -12,7 +12,7 @@ import time
 import tracemalloc
 import zipfile
 
-INPUTS = ("input", "request", "params", "note")
+INPUTS = ("input", "request", "params", "note", "source")
 
 
 def load(name):
