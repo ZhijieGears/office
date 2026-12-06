@@ -8,6 +8,7 @@ require (
 	github.com/ZhijieGears/devkit/go v0.13.0
 	github.com/ZhijieGears/gearkit/go v0.4.5
 	github.com/ZhijieGears/office v0.0.0
+	github.com/tetratelabs/wazero v1.12.0
 	github.com/wijnberg-net/vsdx-go v1.2.0
 	github.com/xuri/excelize/v2 v2.11.1
 )

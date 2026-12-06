@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZhijieGears/office/bench/adapt/excelize"
 	"github.com/ZhijieGears/office/bench/adapt/own"
+	"github.com/ZhijieGears/office/bench/adapt/stetdoc"
 	"github.com/ZhijieGears/office/bench/adapt/vsdxgo"
 	"github.com/ZhijieGears/office/bench/cases"
 	"github.com/ZhijieGears/office/internal/casejson"
@@ -53,7 +54,10 @@ var Parts = []Part{
 		{Name: "excelize", Footprint: "excelize-large", Prepare: excelize.Prepare, Run: excelize.ReadXlsx, Same: true},
 	}},
 	{Name: "pptx 读取", Input: batchInput, Candidates: []Candidate{{Name: Own, Footprint: "own-pptx", Prepare: own.PrepareReadPptx, Run: own.ReadPptx}}},
-	{Name: "接受修订", Input: batchInput, Check: readBack(batchInput), Candidates: []Candidate{{Name: Own, Footprint: "own-accept", Prepare: own.PrepareFiles, Run: own.Accept}}},
+	{Name: "接受修订", Input: batchInput, Check: readBack(batchInput), Candidates: []Candidate{
+		{Name: Own, Footprint: "own-accept", Prepare: own.PrepareFiles, Run: own.Accept},
+		{Name: "stetdoc@wasm", Footprint: "stetdoc", Prepare: stetdoc.Prepare, Run: stetdoc.Accept, Same: true},
+	}},
 	{Name: "docx 合并与插入片段", Input: requestInput, Check: readBack(requestInput), Candidates: []Candidate{{Name: Own, Footprint: "own-compose", Prepare: own.PrepareCompose, Run: own.Compose}}},
 	{Name: "docx 拆分", Input: requestInput, Check: readBack(requestInput), Candidates: []Candidate{{Name: Own, Footprint: "own-split", Prepare: own.PrepareSplit, Run: own.Split}}},
 	{Name: "vsdx 读取", Input: batchInput, Candidates: []Candidate{
