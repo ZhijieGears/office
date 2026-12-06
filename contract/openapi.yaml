@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: office
-  version: 0.2.1
+  version: 0.2.2
   description: |
     Reads and changes Office Open XML documents (ISO/IEC 29500, ECMA-376): Word (docx, docm, dotx, dotm), Excel
     (xlsx, xlsm, xltx, xltm), PowerPoint (pptx, pptm, potx, ppsx and their macro-enabled forms) and Visio (vsdx,

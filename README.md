@@ -1,7 +1,7 @@
 # office
 
 - 契约：[`contract/openapi.yaml`](contract/openapi.yaml)；清单：[`gear.yaml`](gear.yaml)。
-- 各语言的实现都要通过的用例：`tests/cases/<操作>.json`，一个操作一个文件（`operation`、`cases`），由 `python3 -I tests/make/make.py` 生成（只用标准库）：每个文件都在脚本里一个部件一个部件写出来，期望的结果照写进去的内容手写，不来自任何读取程序。每个用例是一批里的一项：`params` 是整批共用的参数，`gear_test.go` 的 `batch` 写明哪几个字段组成请求里的一项，`note` 说明这个用例测什么，其余字段是这一项的结果；`batch` 的字段为空时，用例的 `request` 是整个请求，其余字段是整个响应。
+- 各语言的实现都要通过的用例：`tests/cases/<操作>.json`，一个操作一个文件（`operation`、`cases`），由 `tests/make`（Go 程序，`go run ./tests/make tests`）生成，测试重新生成并逐字节核对：每个文件都在生成器里一个部件一个部件写出来，期望的结果照写进去的内容手写，不来自任何读取程序，所以每个用例的 `source` 是 `reference`。每个用例是一批里的一项：`params` 是整批共用的参数，`gear_test.go` 的 `batch` 写明哪几个字段组成请求里的一项，`note` 说明这个用例测什么，其余字段是这一项的结果；`batch` 的字段为空时，用例的 `request` 是整个请求，其余字段是整个响应。
 - 写出文件的操作（接受修订、合并、拆分、消毒、清除隐藏信息），用例里每个输出的文件写成它装的东西：`parts` 是包里排好序的部件名，`read` 是同类的读取操作读它得到的结果；测试与对比程序读回输出再比。
 - 安全输入都在用例里：DTD 与外部实体、`..` 与只差大小写的部件名、压缩炸弹（声明的大小与实际解压的字节都查）、加密的文档、二进制的旧格式、宏、外链、内嵌对象、循环的样式继承。
 - Go：`github.com/ZhijieGears/office`；`office.New(数据目录, 配置)` 实现生成的 `gen.Handler`，launchpad 在进程内直接调，远程调用用 `gen.Client`，签名相同。操作的错误响应引用契约里的 `#/components/responses/Problem`，`Gear.NewError` 用 `gearkit.ProblemFor` 填它。
@@ -39,9 +39,9 @@
 
 ## 候选与选择
 
-每个部分都选了自己的实现并已发布：用 `archive/zip` 与一棵保留原字节的 XML 树写成，用例全过，别的候选不是用例过不全，就是要另起运行时或服务。Rust 的 office_oxide（xlsx 读取）与 stetdoc（接受修订）在它们过的用例上比自己的快约 2～3 倍，但主要用例不过、不拦压缩炸弹，进 Go 还要 cgo 或 WASM。内嵌图片的元数据（EXIF、XMP）停放：等 image 的元数据清除部分发布后，用 gear.yaml 的 `needs` 在进程内调用，不在这里另写。读数、每个候选没选的理由与五类找到的候选见 `candidates.yaml`。
+每个部分都选了自己的实现并已发布：用 `archive/zip` 与一棵保留原字节的 XML 树写成，用例全过，别的候选不是用例过不全，就是要另起运行时或服务。Rust 的 office_oxide（xlsx 读取）与 stetdoc（接受修订）在它们过的用例上比自己的快约 2～3 倍，但主要用例不过、不拦压缩炸弹，进 Go 还要 cgo 或 WASM。自己的实现跟随的上游：ECMA-376（ISO/IEC 29500）的 Office Open XML 与 Open Packaging Conventions、[MS-OFFCRYPTO]、[MS-VSDX]、[MS-OI29500] 与 [MS-PPTX]，消毒对照 oletools，清除隐藏信息对照 mat2 的删除清单；每季度看一次这些标准有没有新版、oletools 与 mat2 有没有新的发布，有变化就补用例、重新核对。内嵌图片的元数据（EXIF、XMP）停放：等 image 的元数据清除部分发布后，用 gear.yaml 的 `needs` 在进程内调用，不在这里另写。读数、每个候选没选的理由与五类找到的候选见 `candidates.yaml`。
 
-用 devkit 的 `gearbench` 量（用法与 `bench/` 的约定见 devkit 的 README），原始输出在 `bench/results/`。`bench/compare/parts.go` 列出每个部分的用例与 Go 的对比程序跑的候选（还在竞争、有的用例不过的写 `Same: true`），别的语言按原生方式量的候选列在 `bench/native.yaml`：原生程序只对它过的用例计时，把过的用例的序号写到 stderr（`passed 3,7`），`bench/subset` 在同一批用例上量自己的实现，结果在 `bench/results/<日期>-<提交>-subset/`。消毒的输出用 oletools 核对：`go run ./oletools <目录> [文件…]` 写出输入与输出，`native/oletools_check.py <目录>` 查。自己的读数与同一进程里还有多少用例有关：archive/zip 的 flate 压缩器放在 sync.Pool 里，每次 GC 都会清空；只量少数几个部分时堆小、GC 勤，压缩器常要重新分配（只量接受修订时 flate.NewWriter 约占分配的 25%，十个部分一起量时不到 1%），所以只有在同一组部分里量的读数才能直接比。
+用 devkit 的 `gearbench` 量（用法与 `bench/` 的约定见 devkit 的 README），原始输出在 `bench/results/`。`bench/cases` 写明每个部分用哪个用例文件（大文件流式读的工作表由 `bench/cases/large.go` 生成），`bench/compare/parts.go` 列出 Go 的对比程序跑的候选（还在竞争、有的用例不过的写 `Same: true`），每个候选的适配在 `bench/adapt/<候选>`：`Prepare` 在计时之外把用例变成它的输入，计时的只有调用本身，别的语言按原生方式量的候选列在 `bench/native.yaml`：原生程序只对它过的用例计时，把过的用例的序号写到 stderr（`passed 3,7`），`bench/subset` 在同一批用例上量自己的实现，结果在 `bench/results/<日期>-<提交>-subset/`。消毒的输出用 oletools 核对：`go run ./oletools <目录> [文件…]` 写出输入与输出，`native/oletools_check.py <目录>` 查。自己的读数与同一进程里还有多少用例有关：archive/zip 的 flate 压缩器放在 sync.Pool 里，每次 GC 都会清空；只量少数几个部分时堆小、GC 勤，压缩器常要重新分配（只量接受修订时 flate.NewWriter 约占分配的 25%，十个部分一起量时不到 1%），所以只有在同一组部分里量的读数才能直接比。
 
 ## 版本
 
