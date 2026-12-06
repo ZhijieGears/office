@@ -1,0 +1,38 @@
+# power profile: performance (was performance)
+# go version go1.27.4 linux/amd64; 12th Gen Intel(R) Core(TM) i5-12450H; 7.0.0-42-generic
+# commit e8c788a; 2026-12-06T09:21:46Z
+# parts: 接受修订; load: false; round 1 of 2
+goos: linux
+goarch: amd64
+pkg: github.com/ZhijieGears/office/bench/compare
+cpu: 12th Gen Intel(R) Core(TM) i5-12450H
+BenchmarkParts/接受修订/c0-12              	    2292	     38236 B/value	       300.1 allocs/value	     46028 cpu-ns/value	     40095 ns/value
+BenchmarkParts/接受修订/c0-12              	    2269	     38026 B/value	       300.1 allocs/value	     46415 cpu-ns/value	     40438 ns/value
+BenchmarkParts/接受修订/c0-12              	    2173	     37902 B/value	       300.1 allocs/value	     45938 cpu-ns/value	     40219 ns/value
+BenchmarkParts/接受修订/c0-12              	    2119	     38048 B/value	       300.1 allocs/value	     46220 cpu-ns/value	     40345 ns/value
+BenchmarkParts/接受修订/c0-12              	    2284	     38049 B/value	       300.1 allocs/value	     47430 cpu-ns/value	     41213 ns/value
+BenchmarkParts/接受修订/c1-12              	     598	      9020 B/value	        32.31 allocs/value	    154764 cpu-ns/value	    151823 ns/value
+BenchmarkParts/接受修订/c1-12              	     596	      9020 B/value	        32.31 allocs/value	    157010 cpu-ns/value	    154482 ns/value
+BenchmarkParts/接受修订/c1-12              	     604	      9020 B/value	        32.31 allocs/value	    153696 cpu-ns/value	    151605 ns/value
+BenchmarkParts/接受修订/c1-12              	     602	      9020 B/value	        32.31 allocs/value	    154611 cpu-ns/value	    151796 ns/value
+BenchmarkParts/接受修订/c1-12              	     597	      9020 B/value	        32.31 allocs/value	    156075 cpu-ns/value	    153673 ns/value
+PASS
+ok  	github.com/ZhijieGears/office/bench/compare	13.145s
+native	接受修订	docx-revisions	mem 9176745
+native	接受修订	docx-revisions	cases 5/13
+native	接受修订	docx-revisions	value 218261 218238 112201
+native	接受修订	docx-revisions	value 219177 219128 112201
+native	接受修订	docx-revisions	value 218565 218561 112201
+native	接受修订	docx-revisions	value 214633 214585 112201
+native	接受修订	docx-revisions	value 214250 214246 112201
+native	接受修订	stetdoc	mem 0
+native	接受修订	stetdoc	cases 10/13
+native	接受修订	stetdoc	value 18617 18609 232831
+native	接受修订	stetdoc	value 18481 18478 232831
+native	接受修订	stetdoc	value 18569 18564 232831
+native	接受修订	stetdoc	value 18544 18541 232831
+native	接受修订	stetdoc	value 18536 18531 232831
+footprint baseline heap_bytes 491600
+footprint own-accept heap_bytes 596376
+footprint stetdoc heap_bytes 7461664
+# other programs used 0.32 cores during the round
