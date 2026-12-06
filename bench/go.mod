@@ -5,8 +5,8 @@ go 1.27.4
 replace github.com/ZhijieGears/office => ../
 
 require (
-	github.com/ZhijieGears/devkit/go v0.12.0
-	github.com/ZhijieGears/gearkit/go v0.4.2
+	github.com/ZhijieGears/devkit/go v0.13.0
+	github.com/ZhijieGears/gearkit/go v0.4.5
 	github.com/ZhijieGears/office v0.0.0
 	github.com/wijnberg-net/vsdx-go v1.2.0
 	github.com/xuri/excelize/v2 v2.11.1

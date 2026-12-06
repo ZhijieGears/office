@@ -5,13 +5,16 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -23,6 +26,7 @@ import (
 	"github.com/ZhijieGears/gearkit/go/datapack"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/ZhijieGears/office/internal/casejson"
 	"github.com/ZhijieGears/office/ops"
 )
 
@@ -80,51 +84,59 @@ var batch = map[string]struct {
 	"splitDocx":       {"", nil},
 }
 
-func described(t *testing.T, r map[string]any) {
-	t.Helper()
+// described replaces each file an operation wrote by what it holds, as tests/make writes the expected file: the
+// sorted part names of the package and what the matching read operation gives for it.
+func described(r map[string]any) error {
 	if f, ok := r["file"].(string); ok {
-		r["file"] = describe(t, f)
+		d, err := describe(f)
+		if err != nil {
+			return err
+		}
+		r["file"] = d
 	}
 	if fs, ok := r["files"].([]any); ok {
 		for i, f := range fs {
 			s, ok := f.(string)
 			if !ok {
-				t.Fatalf("files[%d]: %v", i, f)
+				return fmt.Errorf("files[%d]: %v", i, f)
 			}
-			fs[i] = describe(t, s)
+			d, err := describe(s)
+			if err != nil {
+				return err
+			}
+			fs[i] = d
 		}
 	}
+	return nil
 }
 
-func describe(t *testing.T, file string) map[string]any {
-	t.Helper()
+func describe(file string) (map[string]any, error) {
 	data, err := base64.StdEncoding.DecodeString(file)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	parts := []any{}
 	names := []string{}
 	for _, e := range z.File {
 		names = append(names, "/"+e.Name)
 	}
 	slices.Sort(names)
-	for _, n := range names {
-		parts = append(parts, n)
+	has := func(prefix string) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, prefix) })
 	}
 	var read json.Marshaler
 	l := ops.DefaultLimits()
 	switch {
-	case slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, "/word/") }):
+	case has("/word/"):
 		r := ops.ReadDocx(data, l, false)
 		read = &r
-	case slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, "/xl/") }):
+	case has("/xl/"):
 		r := ops.ReadXlsx(data, l, ops.XlsxOptions{First: 1, Formulas: true})
 		read = &r
-	case slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, "/ppt/") }):
+	case has("/ppt/"):
 		r := ops.ReadPptx(data, l, false)
 		read = &r
 	default:
@@ -133,17 +145,17 @@ func describe(t *testing.T, file string) map[string]any {
 	}
 	b, err := read.MarshalJSON()
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	var got map[string]any
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatal(err)
+	if err := casejson.Decode(b, &got); err != nil {
+		return nil, err
 	}
-	return map[string]any{"parts": parts, "read": got}
+	return map[string]any{"parts": names, "read": got}, nil
 }
 
 func item(c map[string]any, keys []string) any {
-	if len(keys) == 1 {
+	if len(keys) == 1 && !strings.Contains(keys[0], ":") {
 		return c[keys[0]]
 	}
 	m := map[string]any{}
@@ -157,26 +169,61 @@ func item(c map[string]any, keys []string) any {
 	return m
 }
 
-func results(c map[string]any, keys []string) map[string]any {
-	r := map[string]any{}
-	for k, v := range c {
-		if k != "params" && k != "note" && !slices.ContainsFunc(keys, func(key string) bool { return strings.Split(key, ":")[0] == k }) {
-			r[k] = v
+func TestItemTakesTheBatchFields(t *testing.T) {
+	c := map[string]any{"a": 1.0, "a_text": "x", "b": true, "params": map[string]any{}}
+	for _, k := range []struct {
+		keys []string
+		want any
+	}{
+		{[]string{"a"}, 1.0},
+		{[]string{"a_text:a"}, map[string]any{"a": "x"}},
+		{[]string{"a_text:a", "b"}, map[string]any{"a": "x", "b": true}},
+	} {
+		if got := item(c, k.keys); !reflect.DeepEqual(got, k.want) {
+			t.Errorf("item(%v) = %v, want %v", k.keys, got, k.want)
 		}
 	}
-	return r
 }
 
-func post(t *testing.T, url string, body any) (int, string, []byte) {
+func TestCaseFilesKeepNumberText(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "op.json")
+	if err := os.WriteFile(path, []byte(`{"operation": "op", "cases": [{"a": 1.10, "b": "1.10"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := readCases(t, path)
+	if want := []map[string]any{{"a": json.Number("1.10"), "b": "1.10"}}; f.Operation != "op" || !reflect.DeepEqual(f.Cases, want) {
+		t.Errorf("got %#v", f)
+	}
+}
+
+type caseFile struct {
+	Operation string           `json:"operation"`
+	Echo      []string         `json:"echo"`
+	Cases     []map[string]any `json:"cases"`
+}
+
+func readCases(t *testing.T, path string) caseFile {
 	t.Helper()
-	b, _ := json.Marshal(body)
-	resp, err := http.Post(url, "application/json", bytes.NewReader(b))
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var f caseFile
+	if err := casejson.Decode(raw, &f); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return f
+}
+
+func post(url string, body any) (int, string, []byte, error) {
+	b, _ := json.Marshal(body)
+	resp, err := http.Post(url, "application/json", bytes.NewReader(b))
+	if err != nil {
+		return 0, "", nil, err
+	}
 	defer func() { _ = resp.Body.Close() }()
-	out, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, resp.Header.Get("Content-Type"), out
+	out, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header.Get("Content-Type"), out, err
 }
 
 func TestManifestListsEveryOperation(t *testing.T) {
@@ -207,78 +254,142 @@ func TestServes(t *testing.T) {
 	if b, _ := io.ReadAll(resp.Body); !bytes.Equal(b, Manifest) {
 		t.Errorf("manifest: %s", b)
 	}
-	code, _, body := post(t, s.URL+"/nope", map[string]any{})
-	if code != http.StatusNotFound || !strings.Contains(string(body), gearkit.CodeNotFound) {
-		t.Errorf("unknown path: %d %s", code, body)
+	code, _, body, err := post(s.URL+"/nope", map[string]any{})
+	if err != nil || code != http.StatusNotFound || !strings.Contains(string(body), gearkit.CodeNotFound) {
+		t.Errorf("unknown path: %d %s %v", code, body, err)
 	}
 }
 
-func TestCasesOverHTTP(t *testing.T) {
+func caseFiles(t *testing.T) (map[string]string, []string) {
+	t.Helper()
 	paths := paths(t)
 	files, _ := filepath.Glob(filepath.Join("tests", "cases", "*.json"))
 	if len(files) != len(paths) {
 		t.Fatalf("%d case files for %d operations", len(files), len(paths))
 	}
+	return paths, files
+}
+
+// Every case runs with every unit loaded at start-up, the default (launchpad docs/platform/performance.md section 2).
+func TestCasesOverHTTP(t *testing.T) {
+	paths, files := caseFiles(t)
 	if len(files) == 0 {
 		return
 	}
-	dir := dataDir(t)
-	for mode, c := range gearkit.LoadModes() {
-		t.Run(mode, func(t *testing.T) { casesOverHTTP(t, serverWith(t, dir, c), paths, files) })
+	s := serverWith(t, dataDir(t), gearkit.Config{})
+	for _, path := range files {
+		for _, p := range caseProblems(s, paths, readCases(t, path), limits(t, paths)) {
+			t.Error(p)
+		}
 	}
 }
 
-func casesOverHTTP(t *testing.T, s *httptest.Server, paths map[string]string, files []string) {
-	for _, path := range files {
-		raw, _ := os.ReadFile(path)
-		var f struct {
-			Operation string           `json:"operation"`
-			Cases     []map[string]any `json:"cases"`
+// unitCase names, for every load unit New registers, one case that uses it: the file in tests/cases and the case's
+// note (launchpad docs/platform/performance.md section 2: one case per unit).
+var unitCase = map[string]struct{ file, note string }{}
+
+// In the lazy mode each unit loads on its first use, and several requests using it first at once are safe
+// (launchpad docs/platform/performance.md section 2); gearcheck -race runs this under the race detector in CI.
+func TestLazyUnitsLoadOnFirstUse(t *testing.T) {
+	paths, _ := caseFiles(t)
+	dir := dataDir(t)
+	lazy := gearkit.LoadModes()["lazy"]
+	_, units, err := New(dir, lazy)
+	if len(paths) == 0 {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range units.Names() {
+		if _, ok := unitCase[u]; !ok {
+			t.Errorf("load unit %s has no case in unitCase", u)
 		}
-		if err := json.Unmarshal(raw, &f); err != nil {
-			t.Fatal(err)
-		}
-		in, ok := batch[f.Operation]
-		if !ok {
-			t.Fatalf("%s: no batch field for %s", path, f.Operation)
-		}
-		if in.field == "" {
-			for _, c := range f.Cases {
-				code, _, body := post(t, s.URL+paths[f.Operation], c["request"])
-				var got map[string]any
-				if code != http.StatusOK || json.Unmarshal(body, &got) != nil {
-					t.Fatalf("%s: status %d %s", f.Operation, code, body)
-				}
-				described(t, got)
-				want := maps.Clone(c)
-				delete(want, "request")
-				delete(want, "note")
-				if !reflect.DeepEqual(got, want) {
-					t.Errorf("%s %v:\n got  %v\n want %v", f.Operation, c["note"], got, want)
-				}
-			}
+	}
+	for u, c := range unitCase {
+		if !slices.Contains(units.Names(), u) {
+			t.Errorf("unitCase names %s, which is not a load unit", u)
 			continue
 		}
-		batches := map[string][]map[string]any{}
-		var order []string
-		for _, c := range f.Cases {
-			key, _ := json.Marshal(c["params"])
-			if _, ok := batches[string(key)]; !ok {
-				order = append(order, string(key))
-			}
-			batches[string(key)] = append(batches[string(key)], c)
+		f := readCases(t, filepath.Join("tests", "cases", c.file))
+		f.Cases = slices.DeleteFunc(f.Cases, func(k map[string]any) bool { return k["note"] != c.note })
+		if len(f.Cases) == 0 {
+			t.Errorf("unit %s: no case noted %q in %s", u, c.note, c.file)
+			continue
 		}
-		limit := maxItems(t, paths[f.Operation], in.field)
-		for _, key := range order {
-			for cases := range slices.Chunk(batches[key], limit) {
-				postBatch(t, s, paths[f.Operation], f.Operation, key, in.field, in.item, cases)
+		lim := limits(t, paths)
+		t.Run(u, func(t *testing.T) {
+			for _, p := range caseProblems(serverWith(t, dir, lazy), paths, f, lim) {
+				t.Error(p)
 			}
-		}
+			s := serverWith(t, dir, lazy)
+			var wg sync.WaitGroup
+			problems := make([][]string, 8)
+			for i := range problems {
+				wg.Go(func() { problems[i] = caseProblems(s, paths, f, lim) })
+			}
+			wg.Wait()
+			for _, p := range slices.Concat(problems...) {
+				t.Error("concurrent first use: " + p)
+			}
+		})
 	}
 }
 
-func postBatch(t *testing.T, s *httptest.Server, path, op, key, field string, keys []string, cases []map[string]any) {
+func limits(t *testing.T, paths map[string]string) map[string]int {
 	t.Helper()
+	out := map[string]int{}
+	for op, path := range paths {
+		if in := batch[op]; in.field != "" {
+			out[op] = maxItems(t, path, in.field)
+		}
+	}
+	return out
+}
+
+func caseProblems(s *httptest.Server, paths map[string]string, f caseFile, limits map[string]int) []string {
+	in, ok := batch[f.Operation]
+	if !ok {
+		return []string{fmt.Sprintf("no batch field for %s", f.Operation)}
+	}
+	if in.field == "" {
+		var out []string
+		for _, c := range f.Cases {
+			code, _, body, err := post(s.URL+paths[f.Operation], c["request"])
+			var got map[string]any
+			if err != nil || code != http.StatusOK || casejson.Decode(body, &got) != nil {
+				out = append(out, fmt.Sprintf("%s: status %d %s %v", f.Operation, code, body, err))
+				continue
+			}
+			if err := described(got); err != nil {
+				out = append(out, fmt.Sprintf("%s %v: %v", f.Operation, c["note"], err))
+				continue
+			}
+			if !casejson.Matches(got, c, nil, f.Echo) {
+				out = append(out, fmt.Sprintf("%s %v:\n got  %v\n want %v", f.Operation, c["note"], got, casejson.Expected(c, nil, f.Echo)))
+			}
+		}
+		return out
+	}
+	batches := map[string][]map[string]any{}
+	var order []string
+	for _, c := range f.Cases {
+		key, _ := json.Marshal(c["params"])
+		if _, ok := batches[string(key)]; !ok {
+			order = append(order, string(key))
+		}
+		batches[string(key)] = append(batches[string(key)], c)
+	}
+	var out []string
+	for _, key := range order {
+		for cases := range slices.Chunk(batches[key], limits[f.Operation]) {
+			out = append(out, batchProblems(s, paths[f.Operation], f, key, in.field, in.item, cases)...)
+		}
+	}
+	return out
+}
+
+func batchProblems(s *httptest.Server, path string, f caseFile, key, field string, keys []string, cases []map[string]any) []string {
 	req := map[string]any{}
 	if p, ok := cases[0]["params"].(map[string]any); ok {
 		maps.Copy(req, p)
@@ -288,22 +399,89 @@ func postBatch(t *testing.T, s *httptest.Server, path, op, key, field string, ke
 		items = append(items, item(c, keys))
 	}
 	req[field] = items
-	code, _, body := post(t, s.URL+path, req)
-	if code != http.StatusOK {
-		t.Fatalf("%s: status %d %s", op, code, body)
+	code, _, body, err := post(s.URL+path, req)
+	if err != nil || code != http.StatusOK {
+		return []string{fmt.Sprintf("%s: status %d %s %v", f.Operation, code, body, err)}
 	}
 	var got struct{ Results []map[string]any }
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatal(err)
+	if err := casejson.Decode(body, &got); err != nil {
+		return []string{fmt.Sprintf("%s: %v", f.Operation, err)}
 	}
 	if len(got.Results) != len(cases) {
-		t.Fatalf("%s %s: %d results for %d cases", op, key, len(got.Results), len(cases))
+		return []string{fmt.Sprintf("%s %s: %d results for %d cases", f.Operation, key, len(got.Results), len(cases))}
 	}
+	var out []string
 	for i, c := range cases {
-		described(t, got.Results[i])
-		if want := results(c, keys); !reflect.DeepEqual(got.Results[i], want) {
-			t.Errorf("%s %v %v %v:\n got  %v\n want %v", op, c["note"], item(c, keys), c["params"], got.Results[i], want)
+		if err := described(got.Results[i]); err != nil {
+			out = append(out, fmt.Sprintf("%s %v: %v", f.Operation, c["note"], err))
+			continue
 		}
+		if !casejson.Matches(got.Results[i], c, keys, f.Echo) {
+			out = append(out, fmt.Sprintf("%s %v %v %v:\n got  %v\n want %v", f.Operation, c["note"], item(c, keys), c["params"], got.Results[i], casejson.Expected(c, keys, f.Echo)))
+		}
+	}
+	return out
+}
+
+// Each case says where its expected values come from (launchpad docs/platform/gears.md section 2.4): source is an
+// https URL of the outside source, or reference when the reference implementation in tests/make or the vectors
+// in tests/sources gave them. Fields the implementation echoes are listed in the file's echo and not compared.
+func TestCaseSources(t *testing.T) {
+	_, files := caseFiles(t)
+	_, errMake := os.Stat(filepath.Join("tests", "make"))
+	_, errSources := os.Stat(filepath.Join("tests", "sources"))
+	for _, path := range files {
+		f := readCases(t, path)
+		for i, c := range f.Cases {
+			switch src, _ := c["source"].(string); {
+			case strings.HasPrefix(src, "https://"):
+			case src == "reference" && (errMake == nil || errSources == nil):
+			case src == "reference":
+				t.Errorf("%s case %d (%v): source reference, but there is no tests/make or tests/sources", path, i, c["note"])
+			default:
+				t.Errorf("%s case %d (%v): source %q is neither an https URL nor reference", path, i, c["note"], c["source"])
+			}
+		}
+	}
+}
+
+// A generator in tests/make writes the case files it makes into the directory it is given, under the names they
+// have in tests/; they must equal the committed ones. It never calls the implementation under test (launchpad
+// docs/platform/gears.md section 2.4), which would write the implementation's output back as expected values.
+func TestGeneratedCasesAreCurrent(t *testing.T) {
+	if _, err := os.Stat(filepath.Join("tests", "make")); os.IsNotExist(err) {
+		return
+	}
+	deps, err := exec.Command("go", "list", "-deps", "-test=false", "./tests/make").Output()
+	if err != nil {
+		t.Fatalf("go list ./tests/make: %v", err)
+	}
+	const module = "github.com/ZhijieGears/office"
+	for _, d := range strings.Fields(string(deps)) {
+		if d == module || (strings.HasPrefix(d, module+"/") && !strings.HasPrefix(d, module+"/tests/make") && d != module+"/internal/casejson") {
+			t.Errorf("tests/make imports %s: generators do not call the implementation under test", d)
+		}
+	}
+	out := t.TempDir()
+	if b, err := exec.Command("go", "run", "./tests/make", out).CombinedOutput(); err != nil {
+		t.Fatalf("go run ./tests/make: %v\n%s", err, b)
+	}
+	made := 0
+	err = filepath.WalkDir(out, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(out, path)
+		made++
+		want, err := os.ReadFile(filepath.Join("tests", rel))
+		got, _ := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("tests/%s differs from what tests/make writes (%v): run go run ./tests/make tests and commit", rel, err)
+		}
+		return nil
+	})
+	if err != nil || made == 0 {
+		t.Errorf("tests/make wrote no files: %v", err)
 	}
 }
 
@@ -361,10 +539,10 @@ var rejected = []struct {
 func TestRejectedRequests(t *testing.T) {
 	server := sync.OnceValue(func() *httptest.Server { return serverWith(t, dataDir(t), gearkit.Config{}) })
 	for _, c := range rejected {
-		code, ct, body := post(t, server().URL+c.path, c.body)
+		code, ct, body, err := post(server().URL+c.path, c.body)
 		var p map[string]any
 		_ = json.Unmarshal(body, &p)
-		if code != http.StatusBadRequest || ct != "application/problem+json" || p["code"] != gearkit.CodeInvalidRequest || p["retryable"] != false {
+		if err != nil || code != http.StatusBadRequest || ct != "application/problem+json" || p["code"] != gearkit.CodeInvalidRequest || p["retryable"] != false {
 			t.Errorf("%s: %d %s %s", c.name, code, ct, body)
 		}
 	}
@@ -405,11 +583,11 @@ func TestConfiguredLimits(t *testing.T) {
 		{"ratio within the 1 MiB grace", `{"limits": {"ratio": 1}}`, nil},
 	} {
 		s := serverWith(t, dir, gearkit.Config{Raw: []byte(c.config)})
-		code, _, body := post(t, s.URL+"/docx/read", map[string]any{"files": []string{doc}})
+		code, _, body, err := post(s.URL+"/docx/read", map[string]any{"files": []string{doc}})
 		var got struct {
 			Results []struct{ Problems []any }
 		}
-		if code != http.StatusOK || json.Unmarshal(body, &got) != nil || len(got.Results) != 1 {
+		if err != nil || code != http.StatusOK || json.Unmarshal(body, &got) != nil || len(got.Results) != 1 {
 			t.Fatalf("%s: %d %s", c.name, code, body)
 		}
 		var problem any
