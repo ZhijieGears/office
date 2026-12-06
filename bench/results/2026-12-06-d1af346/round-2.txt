@@ -1,0 +1,21 @@
+# power profile: performance (was performance)
+# go version go1.27.4 linux/amd64; 12th Gen Intel(R) Core(TM) i5-12450H; 7.0.0-42-generic
+# commit d1af346; 2026-12-06T09:04:16Z
+# parts: xlsx 大文件流式读; load: true; round 2 of 2
+goos: linux
+goarch: amd64
+pkg: github.com/ZhijieGears/office/bench/compare
+cpu: 12th Gen Intel(R) Core(TM) i5-12450H
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	      10	  46424145 B/value	    613555 allocs/value	  75134300 cpu-ns/value	  52697438 ns/value
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	      10	  46424255 B/value	    613556 allocs/value	  74248750 cpu-ns/value	  51813381 ns/value
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	      10	  46426476 B/value	    613556 allocs/value	  92242150 cpu-ns/value	  70358357 ns/value
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	       8	  46424853 B/value	    613556 allocs/value	  87679562 cpu-ns/value	  64366036 ns/value
+BenchmarkParts/xlsx_大文件流式读/c0-12                  	      10	  46426664 B/value	    613556 allocs/value	  75433250 cpu-ns/value	  52988885 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243595582 B/value	   3455882 allocs/value	 474848000 cpu-ns/value	 376149926 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243592922 B/value	   3455880 allocs/value	 476886000 cpu-ns/value	 382447834 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243594012 B/value	   3455883 allocs/value	 505088500 cpu-ns/value	 406724143 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243592246 B/value	   3455877 allocs/value	 500595750 cpu-ns/value	 402842641 ns/value
+BenchmarkParts/xlsx_大文件流式读/c1-12                  	       2	 243593456 B/value	   3455881 allocs/value	 500541250 cpu-ns/value	 405747024 ns/value
+PASS
+ok  	github.com/ZhijieGears/office/bench/compare	20.017s
+# other programs used 2.19 cores during the round
