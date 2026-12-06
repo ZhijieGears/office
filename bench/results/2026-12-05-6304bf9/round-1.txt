@@ -1,0 +1,59 @@
+# power profile: performance (was performance)
+# go version go1.27.4 linux/amd64; 12th Gen Intel(R) Core(TM) i5-12450H; 7.0.0-42-generic
+# commit 6304bf9; 2026-12-05T23:58:13Z
+# parts: 接受修订, docx 合并与插入片段, docx 拆分, 消毒, 清除隐藏信息; load: false; round 1 of 2
+goos: linux
+goarch: amd64
+pkg: github.com/ZhijieGears/office/bench/compare
+cpu: 12th Gen Intel(R) Core(TM) i5-12450H
+BenchmarkParts/接受修订/c0-12              	    1256	     56536 B/value	       296.0 allocs/value	     98415 cpu-ns/value	     67645 ns/value
+BenchmarkParts/接受修订/c0-12              	    1392	     56191 B/value	       295.9 allocs/value	     90541 cpu-ns/value	     62896 ns/value
+BenchmarkParts/接受修订/c0-12              	    1293	     55142 B/value	       295.9 allocs/value	    101580 cpu-ns/value	     72149 ns/value
+BenchmarkParts/接受修订/c0-12              	    1233	     55093 B/value	       295.9 allocs/value	     98746 cpu-ns/value	     70018 ns/value
+BenchmarkParts/接受修订/c0-12              	    1468	     54796 B/value	       295.9 allocs/value	     95998 cpu-ns/value	     67096 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                    	     488	    249821 B/value	      1368 allocs/value	    472941 cpu-ns/value	    339978 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                    	     504	    242864 B/value	      1368 allocs/value	    493256 cpu-ns/value	    356157 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                    	     518	    246350 B/value	      1368 allocs/value	    495896 cpu-ns/value	    363960 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                    	     454	    242776 B/value	      1368 allocs/value	    534906 cpu-ns/value	    386301 ns/value
+BenchmarkParts/docx_合并与插入片段/c0-12                    	     453	    242013 B/value	      1368 allocs/value	    525457 cpu-ns/value	    370717 ns/value
+BenchmarkParts/docx_拆分/c0-12                         	     230	    538776 B/value	      3126 allocs/value	   1227591 cpu-ns/value	    895872 ns/value
+BenchmarkParts/docx_拆分/c0-12                         	     219	    541744 B/value	      3126 allocs/value	   1318085 cpu-ns/value	    962958 ns/value
+BenchmarkParts/docx_拆分/c0-12                         	     212	    542013 B/value	      3126 allocs/value	   1310494 cpu-ns/value	    915268 ns/value
+BenchmarkParts/docx_拆分/c0-12                         	     219	    539163 B/value	      3126 allocs/value	   1318409 cpu-ns/value	    920798 ns/value
+BenchmarkParts/docx_拆分/c0-12                         	     241	    530289 B/value	      3126 allocs/value	   1079925 cpu-ns/value	    786791 ns/value
+BenchmarkParts/消毒/c0-12                              	     482	    106162 B/value	       607.0 allocs/value	    230108 cpu-ns/value	    169607 ns/value
+BenchmarkParts/消毒/c0-12                              	     519	    102837 B/value	       606.9 allocs/value	    237868 cpu-ns/value	    181091 ns/value
+BenchmarkParts/消毒/c0-12                              	     464	    105321 B/value	       607.0 allocs/value	    252129 cpu-ns/value	    186043 ns/value
+BenchmarkParts/消毒/c0-12                              	     440	    106702 B/value	       607.0 allocs/value	    254495 cpu-ns/value	    186105 ns/value
+BenchmarkParts/消毒/c0-12                              	     476	    104769 B/value	       607.0 allocs/value	    244966 cpu-ns/value	    185153 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                          	     253	    165618 B/value	       957.0 allocs/value	    383282 cpu-ns/value	    278454 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                          	     256	    168253 B/value	       957.1 allocs/value	    394379 cpu-ns/value	    285954 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                          	     219	    167870 B/value	       957.1 allocs/value	    398517 cpu-ns/value	    302204 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                          	     225	    163592 B/value	       957.0 allocs/value	    402512 cpu-ns/value	    297868 ns/value
+BenchmarkParts/清除隐藏信息/c0-12                          	     232	    162358 B/value	       956.9 allocs/value	    410152 cpu-ns/value	    315393 ns/value
+PASS
+ok  	github.com/ZhijieGears/office/bench/compare	30.184s
+native	接受修订	docx-revisions	mem 9470473
+native	接受修订	docx-revisions	cases 5/13
+native	接受修订	docx-revisions	value 250333 250010 112113
+native	接受修订	docx-revisions	value 243214 243031 112113
+native	接受修订	docx-revisions	value 235282 235045 112113
+native	接受修订	docx-revisions	value 247064 246897 112113
+native	接受修订	docx-revisions	value 333819 331353 112113
+native	docx 合并与插入片段	docxcompose	mem 8699520
+native	docx 合并与插入片段	docxcompose	cases 3/7
+native	docx 合并与插入片段	docxcompose	value 1443947 1442979 162695
+native	docx 合并与插入片段	docxcompose	value 1517001 1516032 162695
+native	docx 合并与插入片段	docxcompose	value 1351992 1344921 162695
+native	docx 合并与插入片段	docxcompose	value 1335695 1333864 162695
+native	docx 合并与插入片段	docxcompose	value 1408393 1407717 162695
+native	接受修订	stetdoc	mem 0
+native	接受修订	stetdoc	cases 10/13
+native	接受修订	stetdoc	value 18753 18750 232697
+native	接受修订	stetdoc	value 19224 19212 232697
+native	接受修订	stetdoc	value 18415 18389 232697
+native	接受修订	stetdoc	value 18945 18932 232697
+native	接受修订	stetdoc	value 17741 17741 232697
+footprint baseline heap_bytes 490152
+footprint own heap_bytes 1079224
+# other programs used 3.19 cores during the round
