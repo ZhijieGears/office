@@ -84,8 +84,6 @@ var batch = map[string]struct {
 	"splitDocx":       {"", nil},
 }
 
-// described replaces each file an operation wrote by what it holds, as tests/make writes the expected file: the
-// sorted part names of the package and what the matching read operation gives for it.
 func described(r map[string]any) error {
 	if f, ok := r["file"].(string); ok {
 		d, err := describe(f)

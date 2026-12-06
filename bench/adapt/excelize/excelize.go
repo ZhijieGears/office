@@ -79,7 +79,6 @@ type input struct {
 	only         map[string]bool
 }
 
-// Prepare takes the file and the reading options out of a case, outside the timing.
 func Prepare(c map[string]any) any {
 	in := input{first: 1, formulas: true}
 	in.file, _ = c["input"].(string)
@@ -111,7 +110,7 @@ func Prepare(c map[string]any) any {
 // its API (GetSheetList, GetSheetVisible, Rows, GetCellType, GetCellFormula, GetMergeCells, GetRowVisible,
 // GetColVisible, GetDefinedName, GetWorkbookProps); its errors become not_package or malformed.
 func ReadXlsx(prepared any) any {
-	in := prepared.(input)
+	in, _ := prepared.(input)
 	data, err := base64.StdEncoding.DecodeString(in.file)
 	if err != nil {
 		return invalid("not_package")

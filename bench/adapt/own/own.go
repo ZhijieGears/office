@@ -74,52 +74,57 @@ var (
 	PrepareRemoveHidden = prepare[gen.RemoveHiddenRequest]
 )
 
+func as[T any](v any) T {
+	t, _ := v.(T)
+	return t
+}
+
 func first[T any](rs []T) *T { return &rs[0] }
 
 var ctx = context.Background()
 
 func ReadDocx(in any) any {
-	r, _ := gear().ReadDocx(ctx, in.(*gen.ReadDocxRequest))
+	r, _ := gear().ReadDocx(ctx, as[*gen.ReadDocxRequest](in))
 	return first(r.Results)
 }
 
 func ReadXlsx(in any) any {
-	r, _ := gear().ReadXlsx(ctx, in.(*gen.ReadXlsxRequest))
+	r, _ := gear().ReadXlsx(ctx, as[*gen.ReadXlsxRequest](in))
 	return first(r.Results)
 }
 
 func ReadPptx(in any) any {
-	r, _ := gear().ReadPptx(ctx, in.(*gen.ReadPptxRequest))
+	r, _ := gear().ReadPptx(ctx, as[*gen.ReadPptxRequest](in))
 	return first(r.Results)
 }
 
 func ReadVsdx(in any) any {
-	r, _ := gear().ReadVsdx(ctx, in.(*gen.FilesRequest))
+	r, _ := gear().ReadVsdx(ctx, as[*gen.FilesRequest](in))
 	return first(r.Results)
 }
 
 func Accept(in any) any {
-	r, _ := gear().AcceptRevisions(ctx, in.(*gen.FilesRequest))
+	r, _ := gear().AcceptRevisions(ctx, as[*gen.FilesRequest](in))
 	return first(r.Results)
 }
 
 func Compose(in any) any {
-	r, _ := gear().ComposeDocx(ctx, in.(*gen.ComposeRequest))
+	r, _ := gear().ComposeDocx(ctx, as[*gen.ComposeRequest](in))
 	return r
 }
 
 func Split(in any) any {
-	r, _ := gear().SplitDocx(ctx, in.(*gen.SplitRequest))
+	r, _ := gear().SplitDocx(ctx, as[*gen.SplitRequest](in))
 	return r
 }
 
 func Sanitize(in any) any {
-	r, _ := gear().Sanitize(ctx, in.(*gen.SanitizeRequest))
+	r, _ := gear().Sanitize(ctx, as[*gen.SanitizeRequest](in))
 	return first(r.Results)
 }
 
 func RemoveHidden(in any) any {
-	r, _ := gear().RemoveHidden(ctx, in.(*gen.RemoveHiddenRequest))
+	r, _ := gear().RemoveHidden(ctx, as[*gen.RemoveHiddenRequest](in))
 	return first(r.Results)
 }
 
@@ -198,5 +203,5 @@ func describe(file string) map[string]any {
 
 // SanitizedFile is the cleaned file of a sanitize case, in base64, for the check with oletools 0.60.2 (bench/oletools).
 func SanitizedFile(c map[string]any) string {
-	return Sanitize(PrepareSanitize(c)).(*gen.CleanResult).File.Value
+	return as[*gen.CleanResult](Sanitize(PrepareSanitize(c))).File.Value
 }

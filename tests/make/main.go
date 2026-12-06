@@ -68,7 +68,6 @@ func file(operation string, cases []m) m {
 	return m{"operation": operation, "note": "Files built by tests/make; each case expects what was written into it.", "cases": cases}
 }
 
-// with is c with the fields of each of more added.
 func with(c m, more ...m) m {
 	for _, x := range more {
 		for k, v := range x {
@@ -100,8 +99,10 @@ func orEmpty[T any](s []T) []T {
 }
 
 func docxResult(body []m, more ...m) m {
-	return with(m{"valid": true, "problems": []any{}, "body": body, "headers": []any{}, "footers": []any{}, "footnotes": []any{},
-		"endnotes": []any{}, "comments": []any{}, "revisions": []any{}, "images": []any{}}, more...)
+	return with(m{
+		"valid": true, "problems": []any{}, "body": body, "headers": []any{}, "footers": []any{}, "footnotes": []any{},
+		"endnotes": []any{}, "comments": []any{}, "revisions": []any{}, "images": []any{},
+	}, more...)
 }
 
 func invalid(problem string) m { return m{"valid": false, "problems": []any{problem}} }
@@ -150,7 +151,6 @@ type removal struct {
 	count      int
 }
 
-// removed lists the removals in the order the Gear lists them: by part, then kind.
 func removed(items ...removal) []m {
 	slices.SortFunc(items, func(a, b removal) int {
 		return cmp.Or(cmp.Compare(a.part, b.part), cmp.Compare(a.kind, b.kind), cmp.Compare(a.count, b.count))

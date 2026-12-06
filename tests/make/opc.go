@@ -3,12 +3,13 @@ package main
 import (
 	"archive/zip"
 	"bytes"
-	"compress/zlib"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
-	"hash/crc32"
+	"image"
+	"image/color"
+	imagepng "image/png"
 	"io"
 	"slices"
 	"strings"
@@ -42,22 +43,14 @@ const (
 var wordNS = fmt.Sprintf(`xmlns:w="%s" xmlns:r="%s" xmlns:wp="%s" xmlns:a="%s" xmlns:pic="%s" xmlns:mc="%s" xmlns:wps="%s" xmlns:v="%s" xmlns:o="%s"`,
 	nsW, nsR, nsWP, nsA, nsPIC, nsMC, nsWPS, nsV, nsO)
 
-// png is a 1x1 RGB PNG of one colour (PNG specification, ISO/IEC 15948).
 func png(r, g, b byte) []byte {
-	chunk := func(t string, d []byte) []byte {
-		c := append([]byte(t), d...)
-		out := binary.BigEndian.AppendUint32(nil, uint32(len(d)))
-		out = append(out, c...)
-		return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(c))
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.RGBA{R: r, G: g, B: b, A: 0xff})
+	var out bytes.Buffer
+	if err := imagepng.Encode(&out, img); err != nil {
+		panic(err)
 	}
-	var raw bytes.Buffer
-	z, _ := zlib.NewWriterLevel(&raw, zlib.BestCompression)
-	_, _ = z.Write([]byte{0, r, g, b})
-	_ = z.Close()
-	ihdr := binary.BigEndian.AppendUint32(nil, 1)
-	ihdr = binary.BigEndian.AppendUint32(ihdr, 1)
-	ihdr = append(ihdr, 8, 2, 0, 0, 0)
-	return slices.Concat([]byte("\x89PNG\r\n\x1a\n"), chunk("IHDR", ihdr), chunk("IDAT", raw.Bytes()), chunk("IEND", nil))
+	return out.Bytes()
 }
 
 var red, blue = png(255, 0, 0), png(0, 0, 255)
@@ -91,7 +84,6 @@ type entry struct {
 	data []byte
 }
 
-// parts keeps the parts of a package in the order they are added; setting a name again replaces its data in place.
 type parts []entry
 
 func (p *parts) set(name string, data any) {
@@ -111,7 +103,6 @@ func (p *parts) set(name string, data any) {
 
 type override struct{ name, contentType string }
 
-// extra is a part added beside the generated ones, with its content type override when contentType is not empty.
 type extra struct {
 	name        string
 	data        any
@@ -158,7 +149,6 @@ func zipOf(headers []*zip.FileHeader, data [][]byte, comment string) []byte {
 	return buf.Bytes()
 }
 
-// rawZip packs the entries as given, for packages that break the rules.
 func rawZip(entries []entry) []byte {
 	hs := make([]*zip.FileHeader, len(entries))
 	data := make([][]byte, len(entries))
@@ -171,8 +161,12 @@ func rawZip(entries []entry) []byte {
 type kv struct{ key, value string }
 
 func pack(ps parts, over []override, defaults ...kv) []byte {
-	d := append([]kv{{"rels", "application/vnd.openxmlformats-package.relationships+xml"}, {"xml", "application/xml"},
-		{"png", "image/png"}, {"bin", "application/vnd.openxmlformats-officedocument.oleObject"}}, defaults...)
+	d := append([]kv{
+		{"rels", "application/vnd.openxmlformats-package.relationships+xml"},
+		{"xml", "application/xml"},
+		{"png", "image/png"},
+		{"bin", "application/vnd.openxmlformats-officedocument.oleObject"},
+	}, defaults...)
 	var ct strings.Builder
 	ct.WriteString(decl + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`)
 	for _, e := range d {
@@ -235,7 +229,6 @@ type media struct {
 	data []byte
 }
 
-// word describes a Word package: Body is the XML inside w:body; Styles is the styles part unless NoStyles.
 type word struct {
 	Body                                               string
 	Styles                                             string
@@ -288,8 +281,11 @@ func docx(d word) []byte {
 		drels = append(drels, rel{"rStyles", relType + "styles", "styles.xml", false})
 	}
 	for _, p := range []struct{ name, xml, kind string }{
-		{"numbering.xml", d.Numbering, "numbering"}, {"comments.xml", d.Comments, "comments"},
-		{"footnotes.xml", d.Footnotes, "footnotes"}, {"endnotes.xml", d.Endnotes, "endnotes"}, {"settings.xml", d.Settings, "settings"},
+		{"numbering.xml", d.Numbering, "numbering"},
+		{"comments.xml", d.Comments, "comments"},
+		{"footnotes.xml", d.Footnotes, "footnotes"},
+		{"endnotes.xml", d.Endnotes, "endnotes"},
+		{"settings.xml", d.Settings, "settings"},
 	} {
 		if p.xml != "" {
 			ps.set("word/"+p.name, p.xml)
@@ -345,7 +341,6 @@ func coreXML(fields ...kv) string {
 		`xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` + b.String() + `</cp:coreProperties>`
 }
 
-// xsheet is one sheet of a workbook: XML empty for a chartsheet; Kind worksheet, chartsheet or xlMacrosheet.
 type xsheet struct{ Name, XML, State, Kind string }
 
 type book struct {
@@ -433,7 +428,6 @@ func oneSheet() []byte { return xlsx(book{Sheets: []xsheet{{"S", sheet(""), "", 
 
 var presNS = fmt.Sprintf(`xmlns:a="%s" xmlns:r="%s" xmlns:p="%s"`, nsA, nsR, nsP)
 
-// slide is one slide: XML is the inner XML of p:spTree; Notes nil for none (an empty list makes an empty notes slide).
 type slide struct {
 	XML    string
 	Hidden bool
@@ -506,7 +500,6 @@ type textPara struct {
 	level int
 }
 
-// sp is a text shape; ph is the placeholder type, obj for a content placeholder.
 func sp(id int, name string, paras []textPara, ph string) string {
 	phx := ""
 	switch ph {
@@ -577,7 +570,6 @@ func vsdx(pages []vpage, masters []vmaster) []byte {
 	return pack(ps, over)
 }
 
-// wpx is a paragraph with a style, more paragraph properties and its runs.
 func wpx(style, ppr, runs string) string {
 	p := ppr
 	if style != "" {
@@ -614,7 +606,7 @@ func tc(inner, tcpr string) string {
 	return "<w:tc>" + tcpr + inner + "</w:tc>"
 }
 
-// cfb is the header of an OLE compound file ([MS-CFB] 2.2) and 504 zero bytes.
+// cfb is the header of an OLE compound file ([MS-CFB] section 2.2) and 504 zero bytes.
 func cfb() []byte { return append(mustHex("D0CF11E0A1B11AE1"), make([]byte, 504)...) }
 
 func mustHex(s string) []byte {
@@ -631,8 +623,6 @@ type badFile struct {
 	problem string
 }
 
-// badFiles are files that break the package rules, made from a sample package of the operation's kind and its main
-// part.
 func badFiles(sample []byte, main string) []badFile {
 	es := entries(sample)
 	var doc []byte

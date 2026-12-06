@@ -64,7 +64,6 @@ var Parts = []Part{
 	{Name: "清除隐藏信息", Input: batchInput, Check: readBack(batchInput), Candidates: []Candidate{{Name: Own, Footprint: "own-hidden", Prepare: own.PrepareRemoveHidden, Run: own.RemoveHidden}}},
 }
 
-// readBack checks a part that writes files by what the written files hold (own.Described), outside the timing.
 func readBack(input []string) func(got any, k map[string]any) bool {
 	return func(got any, k map[string]any) bool {
 		return casejson.Matches(own.Described(got), k, input, nil)

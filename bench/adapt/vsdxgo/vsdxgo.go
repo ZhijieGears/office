@@ -52,7 +52,6 @@ func problemOf(err error) string {
 	return "malformed"
 }
 
-// Prepare takes the file out of a case, outside the timing.
 func Prepare(c map[string]any) any { return c["input"] }
 
 // ReadVsdx reads a case's drawing with vsdx-go v1.2.0 into the contract's result through its API: OpenBytes,
