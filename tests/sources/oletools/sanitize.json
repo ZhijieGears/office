@@ -1,0 +1,92 @@
+{
+ "reference": "oletools 0.60.2 (oleid, olevba, oleobj and msodde, as bench/oletools/check.py runs them; CPython 3.15.0)",
+ "cases": "sanitize.json",
+ "entries": [
+  {
+   "note": "a macro-enabled Word document: VBA project and its data, ribbon customization, attached template, DDEAUTO field, MACROBUTTON fields (replaced by their text), embedded package object with its preview; the hyperlink stays",
+   "input": [
+    "ext_rels=2 (hyperlinks 1)",
+    "dde='DDEAUTO c:\\\\\\\\windows\\\\\\\\system32\\\\\\\\cmd.exe \"/k calc\" \\n MACROBUTTON ShowSecret Click here \\n MACROBUTTON Go Press to go'"
+   ],
+   "output_sha256": "13418823df01fa3580181974319f6c79f950ae6be05d3a1dd07f4a4109d13b45",
+   "output": [
+    "ext_rels=1 (hyperlinks 1)"
+   ],
+   "flagged": false
+  },
+  {
+   "note": "hyperlinks only: the link goes, its text and the macros stay",
+   "input": [
+    "ext_rels=2 (hyperlinks 1)",
+    "dde='DDEAUTO c:\\\\\\\\windows\\\\\\\\system32\\\\\\\\cmd.exe \"/k calc\" \\n MACROBUTTON ShowSecret Click here \\n MACROBUTTON Go Press to go'"
+   ],
+   "output_sha256": "f0b4611939305bb40ecc812966a6d9b159ff2996510e2dfd19f793ab0dd86cbb",
+   "output": [
+    "ext_rels=1 (hyperlinks 0)",
+    "dde='DDEAUTO c:\\\\\\\\windows\\\\\\\\system32\\\\\\\\cmd.exe \"/k calc\" \\n MACROBUTTON ShowSecret Click here \\n MACROBUTTON Go Press to go'"
+   ],
+   "flagged": true,
+   "kept": "the case asks to remove hyperlinks only, so the macros and the DDE field stay"
+  },
+  {
+   "note": "a macro-enabled workbook: VBA project, Excel 4.0 macro sheet with its Auto_Open name, a link to another workbook with its formulas and names, a data connection",
+   "input": [
+    "ext_rels=1 (hyperlinks 0)"
+   ],
+   "output_sha256": "5545d05ec8fd53c3250907656efd32bf579a014cc6834379d86cf3af05a4a257",
+   "output": [],
+   "flagged": false
+  },
+  {
+   "note": "a presentation with a linked video, an embedded object and a hyperlink: the video link and the object go",
+   "input": [
+    "ext_rels=1 (hyperlinks 1)"
+   ],
+   "output_sha256": "6e0460ebecd7a8b716e280655d43c073412107f58937596fa8013785d802fc7c",
+   "output": [
+    "ext_rels=1 (hyperlinks 1)"
+   ],
+   "flagged": false
+  },
+  {
+   "note": "text, not a package",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  },
+  {
+   "note": "binary Word document (OLE compound file)",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  },
+  {
+   "note": "password-protected document",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  },
+  {
+   "note": "part name with ..",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  },
+  {
+   "note": "part names equal but for case",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  },
+  {
+   "note": "XML part with a DOCTYPE and an external entity",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  },
+  {
+   "note": "XML that does not parse",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  },
+  {
+   "note": "main part missing",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  },
+  {
+   "note": "a part inflating 1000 times past 1 MiB",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  },
+  {
+   "note": "a part declaring 300000000 bytes",
+   "skip": "this Gear refuses the file and writes nothing for oletools to inspect"
+  }
+ ]
+}

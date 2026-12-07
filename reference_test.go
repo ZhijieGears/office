@@ -1,6 +1,8 @@
 package office
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -11,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	gearkit "github.com/ZhijieGears/gearkit/go"
 
 	"github.com/ZhijieGears/office/internal/casejson"
 )
@@ -220,6 +224,79 @@ func TestDropLeavesOutPaths(t *testing.T) {
 		}
 		if got := dropAll(v, k.paths); !casejson.Same(got, want) {
 			t.Errorf("dropAll %v = %v, want %v", k.paths, got, want)
+		}
+	}
+}
+
+// oletoolsFile holds what oletools found in each sanitize case's input and in this Gear's output for it, with the
+// output's SHA-256: oletools inspects files, so its verdict holds for those bytes only (launchpad
+// docs/platform/gears.md section 2.4).
+type oletoolsFile struct {
+	Reference string          `json:"reference"`
+	Cases     string          `json:"cases"`
+	Entries   []oletoolsEntry `json:"entries"`
+}
+
+type oletoolsEntry struct {
+	Note         string   `json:"note"`
+	Input        []string `json:"input"`
+	OutputSHA256 string   `json:"output_sha256"`
+	Output       []string `json:"output"`
+	Flagged      bool     `json:"flagged"`
+	Kept         string   `json:"kept"`
+	Skip         string   `json:"skip"`
+}
+
+func TestOletoolsFindsNothingLeftInTheSanitizedFiles(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("tests", "sources", "oletools", "sanitize.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o oletoolsFile
+	if err := json.Unmarshal(raw, &o); err != nil {
+		t.Fatal(err)
+	}
+	f := readCases(t, filepath.Join("tests", "cases", o.Cases))
+	if o.Reference == "" || len(o.Entries) != len(f.Cases) {
+		t.Fatalf("reference %q, %d entries for %d cases", o.Reference, len(o.Entries), len(f.Cases))
+	}
+	s := serverWith(t, dataDir(t), gearkit.Config{})
+	path := paths(t)[f.Operation]
+	in := batch[f.Operation]
+	for i, c := range f.Cases {
+		e := o.Entries[i]
+		switch {
+		case e.Note != c["note"]:
+			t.Errorf("entry %d is %q, the case %q", i, e.Note, c["note"])
+			continue
+		case e.Skip != "":
+			if valid, _ := c["valid"].(bool); valid {
+				t.Errorf("%q: skipped, but this Gear writes an output for it", e.Note)
+			}
+			continue
+		case e.Flagged != (e.Kept != ""):
+			t.Errorf("%q: flagged %v, reason it is kept %q", e.Note, e.Flagged, e.Kept)
+		}
+		req := map[string]any{}
+		if p, ok := c["params"].(map[string]any); ok {
+			maps.Copy(req, p)
+		}
+		req[in.field] = []any{item(c, in.item)}
+		code, _, body, err := post(s.URL+path, req)
+		var got struct {
+			Results []struct{ File string }
+		}
+		if err != nil || code != 200 || json.Unmarshal(body, &got) != nil || len(got.Results) != 1 {
+			t.Errorf("%q: status %d %s %v", e.Note, code, body, err)
+			continue
+		}
+		out, err := base64.StdEncoding.DecodeString(got.Results[0].File)
+		if err != nil {
+			t.Errorf("%q: %v", e.Note, err)
+			continue
+		}
+		if sum := fmt.Sprintf("%x", sha256.Sum256(out)); sum != e.OutputSHA256 {
+			t.Errorf("%q: the output is now %s, not the %s oletools inspected: run oletools on it again (README)", e.Note, sum, e.OutputSHA256)
 		}
 	}
 }
