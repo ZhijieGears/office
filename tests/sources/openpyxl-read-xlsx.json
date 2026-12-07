@@ -1,0 +1,298 @@
+{
+ "reference": "openpyxl 3.1.5 (CPython 3.15.0)",
+ "cases": "read-xlsx.json",
+ "not_expressed": {
+  "styles": "the script does not map cell styles",
+  "sheets.rows.cells.style": "the script does not map cell styles"
+ },
+ "entries": [
+  {
+   "note": "shared, rich and inline strings, numbers as stored, booleans, errors, formulas (shared ones shifted, array, string), hidden rows and columns, dates and times by format, merged ranges, defined names, sheet states and kinds",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   },
+   "skip": "openpyxl 3.1.5 raises AttributeError reading the workbook's chartsheet (openpyxl/reader/excel.py read_chartsheet: rels is a list), so it gives nothing to compare"
+  },
+  {
+   "note": "the same workbook, one sheet, with styles and without formulas",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   },
+   "skip": "openpyxl 3.1.5 raises AttributeError reading the workbook's chartsheet (openpyxl/reader/excel.py read_chartsheet: rels is a list), so it gives nothing to compare"
+  },
+  {
+   "note": "a window of rows: reading stops after it and the merged ranges after the rows are still found",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   },
+   "skip": "openpyxl 3.1.5 raises AttributeError reading the workbook's chartsheet (openpyxl/reader/excel.py read_chartsheet: rels is a list), so it gives nothing to compare"
+  },
+  {
+   "note": "a window past the last row",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   },
+   "skip": "openpyxl 3.1.5 raises AttributeError reading the workbook's chartsheet (openpyxl/reader/excel.py read_chartsheet: rels is a list), so it gives nothing to compare"
+  },
+  {
+   "note": "the 1904 date system",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "date1904": true,
+    "sheets": [
+     {
+      "name": "S",
+      "state": "visible",
+      "kind": "worksheet",
+      "merged": [],
+      "rows": [
+       {
+        "row": 1,
+        "cells": [
+         {
+          "ref": "A1",
+          "type": "number",
+          "value": "0",
+          "date": "00:00:00"
+         }
+        ]
+       }
+      ],
+      "more": false,
+      "dimension": "A1:A1"
+     }
+    ],
+    "defined_names": []
+   },
+   "differs": {
+    "sheets[0].dimension": "the contract gives the dimension the sheet stores and none when it stores none; openpyxl 3.1.5 computes one",
+    "sheets[0].rows[0].cells[0].date": "openpyxl 3.1.5 gives serial 0 as the time 00:00:00, also in the 1904 date system, where it is 1904-01-01 (ECMA-376 Part 1, 18.17.4.1)"
+   }
+  },
+  {
+   "note": "rows and cells without references count on from the previous ones",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "date1904": false,
+    "sheets": [
+     {
+      "name": "S",
+      "state": "visible",
+      "kind": "worksheet",
+      "merged": [],
+      "rows": [
+       {
+        "row": 1,
+        "cells": [
+         {
+          "ref": "A1",
+          "type": "number",
+          "value": "1"
+         },
+         {
+          "ref": "B1",
+          "type": "boolean",
+          "value": "0"
+         }
+        ]
+       },
+       {
+        "row": 2,
+        "cells": [
+         {
+          "ref": "A2",
+          "type": "number",
+          "value": "2"
+         }
+        ]
+       }
+      ],
+      "more": false,
+      "dimension": "A1:B2"
+     }
+    ],
+    "defined_names": []
+   },
+   "differs": {
+    "sheets[0].dimension": "the contract gives the dimension the sheet stores and none when it stores none; openpyxl 3.1.5 computes one"
+   }
+  },
+  {
+   "note": "a Word document given to readXlsx",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   },
+   "differs": {
+    "problems[0]": "openpyxl 3.1.5 (CPython 3.15.0) fails on a package without its main part and does not say it is another kind of document"
+   }
+  },
+  {
+   "note": "text, not a package",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   }
+  },
+  {
+   "note": "binary Word document (OLE compound file)",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   },
+   "differs": {
+    "problems[0]": "openpyxl 3.1.5 (CPython 3.15.0) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "password-protected document",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   },
+   "differs": {
+    "problems[0]": "openpyxl 3.1.5 (CPython 3.15.0) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "part name with ..",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "date1904": false,
+    "sheets": [
+     {
+      "name": "S",
+      "state": "visible",
+      "kind": "worksheet",
+      "merged": [],
+      "rows": [],
+      "more": false
+     }
+    ],
+    "defined_names": []
+   },
+   "skip": "openpyxl 3.1.5 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "part names equal but for case",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "date1904": false,
+    "sheets": [
+     {
+      "name": "S",
+      "state": "visible",
+      "kind": "worksheet",
+      "merged": [],
+      "rows": [],
+      "more": false
+     }
+    ],
+    "defined_names": []
+   },
+   "skip": "openpyxl 3.1.5 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "XML part with a DOCTYPE and an external entity",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "date1904": false,
+    "sheets": [
+     {
+      "name": "S",
+      "state": "visible",
+      "kind": "worksheet",
+      "merged": [],
+      "rows": [],
+      "more": false
+     }
+    ],
+    "defined_names": []
+   },
+   "skip": "openpyxl 3.1.5 does not refuse a DOCTYPE in the package's XML (ISO/IEC 29500-2 8.1.4) and gives the package's content"
+  },
+  {
+   "note": "XML that does not parse",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   }
+  },
+  {
+   "note": "main part missing",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   }
+  },
+  {
+   "note": "a part inflating 1000 times past 1 MiB",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "date1904": false,
+    "sheets": [
+     {
+      "name": "S",
+      "state": "visible",
+      "kind": "worksheet",
+      "merged": [],
+      "rows": [],
+      "more": false
+     }
+    ],
+    "defined_names": []
+   },
+   "skip": "openpyxl 3.1.5 has no limit on the compression ratio of this part and gives the package's content"
+  },
+  {
+   "note": "a part declaring 300000000 bytes",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "date1904": false,
+    "sheets": [
+     {
+      "name": "S",
+      "state": "visible",
+      "kind": "worksheet",
+      "merged": [],
+      "rows": [],
+      "more": false
+     }
+    ],
+    "defined_names": []
+   },
+   "skip": "openpyxl 3.1.5 does not check the size a ZIP entry declares and gives the package's content"
+  }
+ ]
+}

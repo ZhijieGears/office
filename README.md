@@ -3,6 +3,17 @@
 - 契约：[`contract/openapi.yaml`](contract/openapi.yaml)；清单：[`gear.yaml`](gear.yaml)。
 - 各语言的实现都要通过的用例：`tests/cases/<操作>.json`，一个操作一个文件（`operation`、`cases`），由 `tests/make`（Go 程序，`go run ./tests/make tests`）生成，测试重新生成并逐字节核对：每个文件都在生成器里一个部件一个部件写出来，期望的结果照写进去的内容手写，不来自任何读取程序，所以每个用例的 `source` 是 `reference`。每个用例是一批里的一项：`params` 是整批共用的参数，`gear_test.go` 的 `batch` 写明哪几个字段组成请求里的一项，`note` 说明这个用例测什么，其余字段是这一项的结果；`batch` 的字段为空时，用例的 `request` 是整个请求，其余字段是整个响应。
 - 写出文件的操作（接受修订、合并、拆分、消毒、清除隐藏信息），用例里每个输出的文件写成它装的东西：`parts` 是包里排好序的部件名，`read` 是同类的读取操作读它得到的结果；测试与对比程序读回输出再比。
+- 和别的实现的差分核对：`tests/sources/<参照>-<用例文件>.json` 存参照在同一批用例上的输出（`reference` 写明版本；写出的文件存原字节，测试用本 Gear 的读取操作读回），`reference_test.go` 逐条与用例的期望值比，只略过文件里写明理由的字段（`not_expressed` 是参照给不出的，条目的 `differs` 是参照答得不同的，`skip` 是整条不比的）。导出的方法：照各参照原来的对比程序（提交 9077aa1 里的 `bench/native` 与 `bench/<参照>`）跑一遍全部用例，把每个用例的结果原样写出：
+  - `python-docx-read-docx.json`：python-docx 1.2.0（`uv run --no-project --with python-docx==1.2.0`，CPython 3.15.0）。
+  - `python-pptx-read-pptx.json`：python-pptx 1.0.2（同上，`--with python-pptx==1.0.2`）。
+  - `openpyxl-read-xlsx.json`：openpyxl 3.1.5（同上，`--with openpyxl==3.1.5`）。
+  - `calamine-read-xlsx.json`、`office_oxide-read-xlsx.json`：calamine 0.39.0、office_oxide 0.1.17（Rust 1.99.1，`cargo run --release --locked`，版本由原来的 `Cargo.lock` 钉住）。
+  - `docx-revisions-accept-revisions.json`：docx-revisions 0.1.5 与 python-docx 1.2.0（uv，同上）。
+  - `stetdoc-accept-revisions.json`：stetdoc-core 0.9.6（Rust，同上）。
+  - `docxcompose-compose-docx.json`：docxcompose 2.2.0 与 python-docx 1.2.0（uv，同上；找标记段落改为只拼 `w:t` 的文字，原来的 `itertext` 在 python-docx 1.2.0 的元素上把文字重复三遍）。
+  - `vsdx-read-vsdx.json`：vsdx 0.6.1（uv，同上）。
+  - `MisterDiagram-read-vsdx.json`：MisterDiagram v0.1.0-beta.9 的 misterdiagram-vsdx（Rust，按 Git 标签，同上）。
+  - excelize 是 Go 的参照，在 CI 里直接跑：`bench/compare` 的 `TestExcelizeReadsTheLargeWorkbookAsThisGear` 让它和本 Gear 读同一个大工作簿，比同一份期望值。
 - 安全输入都在用例里：DTD 与外部实体、`..` 与只差大小写的部件名、压缩炸弹（声明的大小与实际解压的字节都查）、加密的文档、二进制的旧格式、宏、外链、内嵌对象、循环的样式继承。
 - Go：`github.com/ZhijieGears/office`；`office.New(数据目录, 配置)` 实现生成的 `gen.Handler`，launchpad 在进程内直接调，远程调用用 `gen.Client`，签名相同。操作的错误响应引用契约里的 `#/components/responses/Problem`，`Gear.NewError` 用 `gearkit.ProblemFor` 填它。
 - 单独运行：`gear-office serve --socket PATH` 或 `--port N`，有数据时加 `--data DIR`，有模型时加 `--models DIR`，配置用 `--config FILE`；`/healthz`、`/manifest` 与 `Gear-Timeout` 头来自 [gearkit](https://github.com/ZhijieGears/gearkit)。

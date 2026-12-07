@@ -1,0 +1,640 @@
+{
+ "reference": "python-docx 1.2.0 (CPython 3.15.0)",
+ "cases": "read-docx.json",
+ "not_expressed": {
+  "images": "python-docx 1.2.0 has no picture structure; the script gives none",
+  "body.images": "python-docx 1.2.0 has no picture structure; the script gives none",
+  "footnotes": "python-docx 1.2.0 does not read footnotes",
+  "endnotes": "python-docx 1.2.0 does not read endnotes",
+  "revisions": "python-docx 1.2.0 does not read tracked changes",
+  "body.list_level": "python-docx 1.2.0 gives no list levels",
+  "body.comments": "python-docx 1.2.0 does not give where a comment is anchored",
+  "comments.anchor": "python-docx 1.2.0 does not give the text a comment is anchored to"
+ },
+ "entries": [
+  {
+   "note": "paragraph styles, heading levels from style names, style and direct outline levels, tabs and breaks, lists, a hyperlink, a field result, a content control, an equation",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "Annual report",
+      "style": "Title"
+     },
+     {
+      "type": "paragraph",
+      "text": "Introduction",
+      "style": "Heading1",
+      "heading": 1
+     },
+     {
+      "type": "paragraph",
+      "text": "Scope",
+      "style": "Heading2",
+      "heading": 2
+     },
+     {
+      "type": "paragraph",
+      "text": "Detail",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "Body text in a heading style",
+      "style": "Heading1",
+      "heading": 1
+     },
+     {
+      "type": "paragraph",
+      "text": "a\tb\nc-d",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "First point",
+      "style": "ListBullet"
+     },
+     {
+      "type": "paragraph",
+      "text": "Sub point",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "Not numbered",
+      "style": "ListBullet"
+     },
+     {
+      "type": "paragraph",
+      "text": "See the site",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "Page 3",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   },
+   "differs": {
+    "body": "python-docx 1.2.0 leaves out a content control's text and the equation paragraph, and gives no outline levels (the script takes heading levels from style names, so the direct and style outline levels differ)"
+   }
+  },
+  {
+   "note": "a table with a horizontally merged cell, a vertical merge and a nested table",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "table",
+      "rows": [
+       {
+        "cells": [
+         {
+          "blocks": [
+           {
+            "type": "paragraph",
+            "text": "Merged across",
+            "style": "Normal"
+           }
+          ],
+          "col_span": 2
+         }
+        ]
+       },
+       {
+        "cells": [
+         {
+          "blocks": [
+           {
+            "type": "paragraph",
+            "text": "B1",
+            "style": "Normal"
+           }
+          ],
+          "col_span": 1
+         },
+         {
+          "blocks": [
+           {
+            "type": "paragraph",
+            "text": "B2",
+            "style": "Normal"
+           }
+          ],
+          "col_span": 1
+         }
+        ]
+       },
+       {
+        "cells": [
+         {
+          "blocks": [],
+          "col_span": 1,
+          "merged": true
+         },
+         {
+          "blocks": [
+           {
+            "type": "table",
+            "rows": [
+             {
+              "cells": [
+               {
+                "blocks": [
+                 {
+                  "type": "paragraph",
+                  "text": "inner",
+                  "style": "Normal"
+                 }
+                ],
+                "col_span": 1
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "paragraph",
+            "text": "after inner",
+            "style": "Normal"
+           }
+          ],
+          "col_span": 1
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "text": "After the table",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   }
+  },
+  {
+   "note": "a DrawingML picture with alternative text, a VML picture, a linked picture, the same picture twice",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "Dots: ",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   }
+  },
+  {
+   "note": "a DrawingML picture with alternative text, a VML picture, a linked picture, the same picture twice, with the image bytes",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "Dots: ",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   }
+  },
+  {
+   "note": "a comment with its anchor across runs, a footnote, an endnote, a header and a footer",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "Before commented words after",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "Noted and ended",
+      "style": "Normal"
+     }
+    ],
+    "headers": [
+     {
+      "part": "/word/header1.xml",
+      "blocks": [
+       {
+        "type": "paragraph",
+        "text": "Header text",
+        "style": "Normal"
+       }
+      ]
+     }
+    ],
+    "footers": [
+     {
+      "part": "/word/footer1.xml",
+      "blocks": [
+       {
+        "type": "paragraph",
+        "text": "Footer text",
+        "style": "Normal"
+       }
+      ]
+     }
+    ],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [
+     {
+      "id": "0",
+      "author": "Ana",
+      "text": "Check this\nSecond line",
+      "initials": "A",
+      "date": "2026-01-02T03:04:05Z"
+     }
+    ],
+    "revisions": [],
+    "images": []
+   }
+  },
+  {
+   "note": "tracked changes: insertion, deletion, move, run and paragraph formatting, a deleted paragraph mark, inserted and deleted table rows",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "Kept ",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "Start ",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "bold now",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "Para changed",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "Joined ",
+      "style": "Normal"
+     },
+     {
+      "type": "paragraph",
+      "text": "together",
+      "style": "Heading1",
+      "heading": 1
+     },
+     {
+      "type": "table",
+      "rows": [
+       {
+        "cells": [
+         {
+          "blocks": [
+           {
+            "type": "paragraph",
+            "text": "new row",
+            "style": "Normal"
+           }
+          ],
+          "col_span": 1
+         }
+        ]
+       },
+       {
+        "cells": [
+         {
+          "blocks": [
+           {
+            "type": "paragraph",
+            "text": "",
+            "style": "Normal"
+           }
+          ],
+          "col_span": 1
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   },
+   "differs": {
+    "body": "python-docx 1.2.0's paragraph text leaves out inserted and moved runs (w:ins, w:moveTo) and does not join a paragraph whose mark is deleted"
+   }
+  },
+  {
+   "note": "the strict namespaces of ISO/IEC 29500-1",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   },
+   "skip": "python-docx 1.2.0 does not read the strict namespaces of ISO/IEC 29500-1 and fails to open the document"
+  },
+  {
+   "note": "a text box, written as a DrawingML shape with a VML fallback, read once",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "Anchor",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   },
+   "differs": {
+    "body": "python-docx 1.2.0 does not read the text box (w:txbxContent)"
+   }
+  },
+  {
+   "note": "styles based on each other in a cycle (the denial of service of docx4j GHSA-gc95-3vw8-vg43)",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "Loop",
+      "style": "A"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   }
+  },
+  {
+   "note": "a workbook given to readDocx",
+   "result": {
+    "valid": false,
+    "problems": [
+     "kind"
+    ]
+   }
+  },
+  {
+   "note": "text, not a package",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   }
+  },
+  {
+   "note": "binary Word document (OLE compound file)",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   },
+   "differs": {
+    "problems[0]": "python-docx 1.2.0 (CPython 3.15.0) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "password-protected document",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   },
+   "differs": {
+    "problems[0]": "python-docx 1.2.0 (CPython 3.15.0) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "part name with ..",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "x",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   },
+   "skip": "python-docx 1.2.0 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "part names equal but for case",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "x",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   },
+   "skip": "python-docx 1.2.0 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "XML part with a DOCTYPE and an external entity",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "x",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   },
+   "skip": "python-docx 1.2.0 does not refuse a DOCTYPE in the package's XML (ISO/IEC 29500-2 8.1.4) and gives the package's content"
+  },
+  {
+   "note": "XML that does not parse",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   }
+  },
+  {
+   "note": "main part missing",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   }
+  },
+  {
+   "note": "a part inflating 1000 times past 1 MiB",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "x",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   },
+   "skip": "python-docx 1.2.0 has no limit on the compression ratio of this part and gives the package's content"
+  },
+  {
+   "note": "a part declaring 300000000 bytes",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "body": [
+     {
+      "type": "paragraph",
+      "text": "x",
+      "style": "Normal"
+     }
+    ],
+    "headers": [],
+    "footers": [],
+    "footnotes": [],
+    "endnotes": [],
+    "comments": [],
+    "revisions": [],
+    "images": []
+   },
+   "skip": "python-docx 1.2.0 does not check the size a ZIP entry declares and gives the package's content"
+  },
+  {
+   "note": "text that is not base64",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   }
+  }
+ ]
+}

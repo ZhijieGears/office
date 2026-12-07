@@ -1,0 +1,774 @@
+{
+ "reference": "calamine 0.39.0 (Rust 1.99.1)",
+ "cases": "read-xlsx.json",
+ "not_expressed": {
+  "styles": "the script does not map cell styles",
+  "sheets.rows.cells.style": "the script does not map cell styles",
+  "sheets.hidden_columns": "calamine 0.39.0 gives no column visibility",
+  "sheets.rows.hidden": "calamine 0.39.0 gives no row visibility",
+  "defined_names.hidden": "calamine 0.39.0 gives defined names as name and formula only",
+  "defined_names.sheet": "calamine 0.39.0 gives defined names as name and formula only",
+  "date1904": "calamine 0.39.0 does not give the workbook's date system; the script reports the 1900 one"
+ },
+ "entries": [
+  {
+   "note": "shared, rich and inline strings, numbers as stored, booleans, errors, formulas (shared ones shifted, array, string), hidden rows and columns, dates and times by format, merged ranges, defined names, sheet states and kinds",
+   "result": {
+    "date1904": false,
+    "defined_names": [
+     {
+      "name": "Total",
+      "value": "Data!$B$2:$B$5"
+     },
+     {
+      "name": "Local",
+      "value": "Secret!$A$1"
+     }
+    ],
+    "problems": [],
+    "sheets": [
+     {
+      "dimension": "A1:F8",
+      "kind": "worksheet",
+      "merged": [
+       "A1:B1",
+       "A8:C8"
+      ],
+      "more": false,
+      "name": "Data",
+      "rows": [
+       {
+        "cells": [
+         {
+          "ref": "A1",
+          "type": "string",
+          "value": "Name"
+         },
+         {
+          "ref": "B1",
+          "type": "string",
+          "value": "Amount"
+         },
+         {
+          "ref": "C1",
+          "type": "string",
+          "value": "Richtext"
+         }
+        ],
+        "row": 1
+       },
+       {
+        "cells": [
+         {
+          "ref": "A2",
+          "type": "string",
+          "value": "inline"
+         },
+         {
+          "ref": "B2",
+          "type": "number",
+          "value": "0.1"
+         },
+         {
+          "ref": "C2",
+          "type": "number",
+          "value": "0.01"
+         },
+         {
+          "ref": "D2",
+          "type": "boolean",
+          "value": "1"
+         },
+         {
+          "ref": "E2",
+          "type": "error",
+          "value": "#DIV/0!"
+         }
+        ],
+        "row": 2
+       },
+       {
+        "cells": [
+         {
+          "formula": "1+2",
+          "ref": "A3",
+          "type": "number",
+          "value": "3"
+         },
+         {
+          "formula": "B2*2",
+          "ref": "B3",
+          "type": "number",
+          "value": "0.2"
+         }
+        ],
+        "row": 3
+       },
+       {
+        "cells": [
+         {
+          "formula": "B3*2",
+          "ref": "B4",
+          "type": "number",
+          "value": "0.4"
+         },
+         {
+          "formula": "\"h\"&\"i\"",
+          "ref": "C4",
+          "type": "string",
+          "value": "hi"
+         }
+        ],
+        "row": 4
+       },
+       {
+        "cells": [
+         {
+          "formula": "B4*2",
+          "ref": "B5",
+          "type": "number",
+          "value": "0.8"
+         },
+         {
+          "formula": "SUM(A3:A3)*2",
+          "ref": "D5",
+          "type": "number",
+          "value": "6"
+         }
+        ],
+        "row": 5
+       },
+       {
+        "cells": [
+         {
+          "date": "2023-03-15",
+          "ref": "A6",
+          "type": "number",
+          "value": "45000"
+         },
+         {
+          "date": "2023-03-15T12:00:00",
+          "ref": "B6",
+          "type": "number",
+          "value": "45000.5"
+         },
+         {
+          "date": "18:00:00",
+          "ref": "C6",
+          "type": "number",
+          "value": "0.75"
+         },
+         {
+          "ref": "D6",
+          "type": "number",
+          "value": "12.5"
+         },
+         {
+          "ref": "F6",
+          "type": "number",
+          "value": "1234.5"
+         }
+        ],
+        "row": 6
+       },
+       {
+        "cells": [
+         {
+          "ref": "A8",
+          "type": "number",
+          "value": "8"
+         }
+        ],
+        "row": 8
+       }
+      ],
+      "state": "visible"
+     },
+     {
+      "dimension": "A1:A1",
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "Secret",
+      "rows": [
+       {
+        "cells": [
+         {
+          "ref": "A1",
+          "type": "number",
+          "value": "7"
+         }
+        ],
+        "row": 1
+       }
+      ],
+      "state": "hidden"
+     },
+     {
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "Deep",
+      "rows": [],
+      "state": "very_hidden"
+     },
+     {
+      "kind": "chartsheet",
+      "merged": [],
+      "more": false,
+      "name": "Chart",
+      "rows": [],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "differs": {
+    "sheets[0].rows[0].cells[2].value": "the run '<t>Rich </t>' has no xml:space=\"preserve\"; calamine 0.39.0 drops its trailing space, this Gear keeps the text as stored (as office_oxide does)",
+    "sheets[0].rows[1].cells[2].value": "numbers are given as the file stores them (1.0000000000000001E-2); calamine 0.39.0 gives a float64",
+    "sheets[1].dimension": "the contract gives the dimension the sheet stores and none when it stores none; calamine 0.39.0 computes one"
+   }
+  },
+  {
+   "note": "the same workbook, one sheet, with styles and without formulas",
+   "result": {
+    "date1904": false,
+    "defined_names": [
+     {
+      "name": "Total",
+      "value": "Data!$B$2:$B$5"
+     },
+     {
+      "name": "Local",
+      "value": "Secret!$A$1"
+     }
+    ],
+    "problems": [],
+    "sheets": [
+     {
+      "dimension": "A1:F8",
+      "kind": "worksheet",
+      "merged": [
+       "A1:B1",
+       "A8:C8"
+      ],
+      "more": false,
+      "name": "Data",
+      "rows": [
+       {
+        "cells": [
+         {
+          "ref": "A1",
+          "type": "string",
+          "value": "Name"
+         },
+         {
+          "ref": "B1",
+          "type": "string",
+          "value": "Amount"
+         },
+         {
+          "ref": "C1",
+          "type": "string",
+          "value": "Richtext"
+         }
+        ],
+        "row": 1
+       },
+       {
+        "cells": [
+         {
+          "ref": "A2",
+          "type": "string",
+          "value": "inline"
+         },
+         {
+          "ref": "B2",
+          "type": "number",
+          "value": "0.1"
+         },
+         {
+          "ref": "C2",
+          "type": "number",
+          "value": "0.01"
+         },
+         {
+          "ref": "D2",
+          "type": "boolean",
+          "value": "1"
+         },
+         {
+          "ref": "E2",
+          "type": "error",
+          "value": "#DIV/0!"
+         }
+        ],
+        "row": 2
+       },
+       {
+        "cells": [
+         {
+          "ref": "A3",
+          "type": "number",
+          "value": "3"
+         },
+         {
+          "ref": "B3",
+          "type": "number",
+          "value": "0.2"
+         }
+        ],
+        "row": 3
+       },
+       {
+        "cells": [
+         {
+          "ref": "B4",
+          "type": "number",
+          "value": "0.4"
+         },
+         {
+          "ref": "C4",
+          "type": "string",
+          "value": "hi"
+         }
+        ],
+        "row": 4
+       },
+       {
+        "cells": [
+         {
+          "ref": "B5",
+          "type": "number",
+          "value": "0.8"
+         },
+         {
+          "ref": "D5",
+          "type": "number",
+          "value": "6"
+         }
+        ],
+        "row": 5
+       },
+       {
+        "cells": [
+         {
+          "date": "2023-03-15",
+          "ref": "A6",
+          "type": "number",
+          "value": "45000"
+         },
+         {
+          "date": "2023-03-15T12:00:00",
+          "ref": "B6",
+          "type": "number",
+          "value": "45000.5"
+         },
+         {
+          "date": "18:00:00",
+          "ref": "C6",
+          "type": "number",
+          "value": "0.75"
+         },
+         {
+          "ref": "D6",
+          "type": "number",
+          "value": "12.5"
+         },
+         {
+          "ref": "F6",
+          "type": "number",
+          "value": "1234.5"
+         }
+        ],
+        "row": 6
+       },
+       {
+        "cells": [
+         {
+          "ref": "A8",
+          "type": "number",
+          "value": "8"
+         }
+        ],
+        "row": 8
+       }
+      ],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "differs": {
+    "sheets[0].rows[0].cells[2].value": "the run '<t>Rich </t>' has no xml:space=\"preserve\"; calamine 0.39.0 drops its trailing space, this Gear keeps the text as stored (as office_oxide does)",
+    "sheets[0].rows[1].cells[2].value": "numbers are given as the file stores them (1.0000000000000001E-2); calamine 0.39.0 gives a float64",
+    "sheets[0].rows[5].cells": "with styles asked for, the contract gives the empty cell E6 that carries a style; calamine 0.39.0 skips empty cells and the script maps no styles"
+   }
+  },
+  {
+   "note": "a window of rows: reading stops after it and the merged ranges after the rows are still found",
+   "result": {
+    "date1904": false,
+    "defined_names": [
+     {
+      "name": "Total",
+      "value": "Data!$B$2:$B$5"
+     },
+     {
+      "name": "Local",
+      "value": "Secret!$A$1"
+     }
+    ],
+    "problems": [],
+    "sheets": [
+     {
+      "dimension": "A1:F8",
+      "kind": "worksheet",
+      "merged": [
+       "A1:B1",
+       "A8:C8"
+      ],
+      "more": true,
+      "name": "Data",
+      "rows": [
+       {
+        "cells": [
+         {
+          "ref": "A2",
+          "type": "string",
+          "value": "inline"
+         },
+         {
+          "ref": "B2",
+          "type": "number",
+          "value": "0.1"
+         },
+         {
+          "ref": "C2",
+          "type": "number",
+          "value": "0.01"
+         },
+         {
+          "ref": "D2",
+          "type": "boolean",
+          "value": "1"
+         },
+         {
+          "ref": "E2",
+          "type": "error",
+          "value": "#DIV/0!"
+         }
+        ],
+        "row": 2
+       },
+       {
+        "cells": [
+         {
+          "formula": "1+2",
+          "ref": "A3",
+          "type": "number",
+          "value": "3"
+         },
+         {
+          "formula": "B2*2",
+          "ref": "B3",
+          "type": "number",
+          "value": "0.2"
+         }
+        ],
+        "row": 3
+       }
+      ],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "differs": {
+    "sheets[0].rows[0].cells[2].value": "numbers are given as the file stores them (1.0000000000000001E-2); calamine 0.39.0 gives a float64"
+   }
+  },
+  {
+   "note": "a window past the last row",
+   "result": {
+    "date1904": false,
+    "defined_names": [
+     {
+      "name": "Total",
+      "value": "Data!$B$2:$B$5"
+     },
+     {
+      "name": "Local",
+      "value": "Secret!$A$1"
+     }
+    ],
+    "problems": [],
+    "sheets": [
+     {
+      "dimension": "A1:A1",
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "Secret",
+      "rows": [],
+      "state": "hidden"
+     }
+    ],
+    "valid": true
+   },
+   "differs": {
+    "sheets[0].dimension": "the contract gives the dimension the sheet stores and none when it stores none; calamine 0.39.0 computes one"
+   }
+  },
+  {
+   "note": "the 1904 date system",
+   "result": {
+    "date1904": false,
+    "defined_names": [],
+    "problems": [],
+    "sheets": [
+     {
+      "dimension": "A1:A1",
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "S",
+      "rows": [
+       {
+        "cells": [
+         {
+          "date": "00:00:00",
+          "ref": "A1",
+          "type": "number",
+          "value": "0"
+         }
+        ],
+        "row": 1
+       }
+      ],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "differs": {
+    "sheets[0].dimension": "the contract gives the dimension the sheet stores and none when it stores none; calamine 0.39.0 computes one",
+    "sheets[0].rows[0].cells[0].date": "the script reads serials in the 1900 date system (calamine gives no date system); serial 0 in the 1904 system is 1904-01-01 (ECMA-376 Part 1, 18.17.4.1)"
+   }
+  },
+  {
+   "note": "rows and cells without references count on from the previous ones",
+   "result": {
+    "date1904": false,
+    "defined_names": [],
+    "problems": [],
+    "sheets": [
+     {
+      "dimension": "A1:B2",
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "S",
+      "rows": [
+       {
+        "cells": [
+         {
+          "ref": "A1",
+          "type": "number",
+          "value": "1"
+         },
+         {
+          "ref": "B1",
+          "type": "boolean",
+          "value": "0"
+         }
+        ],
+        "row": 1
+       },
+       {
+        "cells": [
+         {
+          "ref": "A2",
+          "type": "number",
+          "value": "2"
+         }
+        ],
+        "row": 2
+       }
+      ],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "differs": {
+    "sheets[0].dimension": "the contract gives the dimension the sheet stores and none when it stores none; calamine 0.39.0 computes one"
+   }
+  },
+  {
+   "note": "a Word document given to readXlsx",
+   "result": {
+    "problems": [
+     "malformed"
+    ],
+    "valid": false
+   },
+   "differs": {
+    "problems[0]": "calamine 0.39.0 (Rust 1.99.1) fails on a package without its main part and does not say it is another kind of document"
+   }
+  },
+  {
+   "note": "text, not a package",
+   "result": {
+    "problems": [
+     "not_package"
+    ],
+    "valid": false
+   }
+  },
+  {
+   "note": "binary Word document (OLE compound file)",
+   "result": {
+    "problems": [
+     "not_package"
+    ],
+    "valid": false
+   },
+   "differs": {
+    "problems[0]": "calamine 0.39.0 (Rust 1.99.1) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "password-protected document",
+   "result": {
+    "problems": [
+     "not_package"
+    ],
+    "valid": false
+   },
+   "differs": {
+    "problems[0]": "calamine 0.39.0 (Rust 1.99.1) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "part name with ..",
+   "result": {
+    "date1904": false,
+    "defined_names": [],
+    "problems": [],
+    "sheets": [
+     {
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "S",
+      "rows": [],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "skip": "calamine 0.39.0 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "part names equal but for case",
+   "result": {
+    "date1904": false,
+    "defined_names": [],
+    "problems": [],
+    "sheets": [
+     {
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "S",
+      "rows": [],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "skip": "calamine 0.39.0 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "XML part with a DOCTYPE and an external entity",
+   "result": {
+    "date1904": false,
+    "defined_names": [],
+    "problems": [],
+    "sheets": [
+     {
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "S",
+      "rows": [],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "skip": "calamine 0.39.0 does not refuse a DOCTYPE in the package's XML (ISO/IEC 29500-2 8.1.4) and gives the package's content"
+  },
+  {
+   "note": "XML that does not parse",
+   "result": {
+    "problems": [
+     "malformed"
+    ],
+    "valid": false
+   }
+  },
+  {
+   "note": "main part missing",
+   "result": {
+    "date1904": false,
+    "defined_names": [],
+    "problems": [],
+    "sheets": [],
+    "valid": true
+   },
+   "skip": "calamine 0.39.0 reads a package without a workbook part as an empty workbook"
+  },
+  {
+   "note": "a part inflating 1000 times past 1 MiB",
+   "result": {
+    "date1904": false,
+    "defined_names": [],
+    "problems": [],
+    "sheets": [
+     {
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "S",
+      "rows": [],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "skip": "calamine 0.39.0 has no limit on the compression ratio of this part and gives the package's content"
+  },
+  {
+   "note": "a part declaring 300000000 bytes",
+   "result": {
+    "date1904": false,
+    "defined_names": [],
+    "problems": [],
+    "sheets": [
+     {
+      "kind": "worksheet",
+      "merged": [],
+      "more": false,
+      "name": "S",
+      "rows": [],
+      "state": "visible"
+     }
+    ],
+    "valid": true
+   },
+   "skip": "calamine 0.39.0 does not check the size a ZIP entry declares and gives the package's content"
+  }
+ ]
+}

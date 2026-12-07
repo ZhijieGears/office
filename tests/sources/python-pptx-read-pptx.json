@@ -1,0 +1,357 @@
+{
+ "reference": "python-pptx 1.0.2 (CPython 3.15.0)",
+ "cases": "read-pptx.json",
+ "entries": [
+  {
+   "note": "title and content placeholders with levels, a picture, a table, a group, line breaks and a field, a hidden slide, speaker notes",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "slides": [
+     {
+      "number": 1,
+      "hidden": false,
+      "layout": "Title and Content",
+      "title": "Quarterly\nreview",
+      "shapes": [
+       {
+        "name": "Title 1",
+        "placeholder": "title",
+        "paragraphs": [
+         {
+          "text": "Quarterly",
+          "level": 0
+         },
+         {
+          "text": "review",
+          "level": 0
+         }
+        ]
+       },
+       {
+        "name": "Content 2",
+        "placeholder": "obj",
+        "paragraphs": [
+         {
+          "text": "Revenue",
+          "level": 0
+         },
+         {
+          "text": "Up 5%",
+          "level": 1
+         }
+        ]
+       },
+       {
+        "name": "Logo",
+        "image": {
+         "part": "/ppt/media/logo.png",
+         "name": "Logo",
+         "description": "Red logo"
+        }
+       },
+       {
+        "name": "Table 1",
+        "table": [
+         [
+          "Q1",
+          "10\nunits"
+         ]
+        ]
+       }
+      ],
+      "notes": [
+       "Say hello",
+       "Then the numbers"
+      ]
+     },
+     {
+      "number": 2,
+      "hidden": true,
+      "layout": "Title and Content",
+      "shapes": [
+       {
+        "name": "Inner",
+        "paragraphs": [
+         {
+          "text": "In a group",
+          "level": 0
+         }
+        ]
+       },
+       {
+        "name": "Breaks",
+        "paragraphs": [
+         {
+          "text": "one\ntwo2",
+          "level": 0
+         }
+        ]
+       }
+      ],
+      "notes": []
+     }
+    ],
+    "images": [
+     {
+      "part": "/ppt/media/logo.png",
+      "content_type": "image/png",
+      "size": 74,
+      "sha256": "3eee8a7eed65b584c75d1969adf1da9ceb5b068330ddc90dd1b9fe505e03d883"
+     }
+    ]
+   }
+  },
+  {
+   "note": "title and content placeholders with levels, a picture, a table, a group, line breaks and a field, a hidden slide, speaker notes, with the image bytes",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "slides": [
+     {
+      "number": 1,
+      "hidden": false,
+      "layout": "Title and Content",
+      "title": "Quarterly\nreview",
+      "shapes": [
+       {
+        "name": "Title 1",
+        "placeholder": "title",
+        "paragraphs": [
+         {
+          "text": "Quarterly",
+          "level": 0
+         },
+         {
+          "text": "review",
+          "level": 0
+         }
+        ]
+       },
+       {
+        "name": "Content 2",
+        "placeholder": "obj",
+        "paragraphs": [
+         {
+          "text": "Revenue",
+          "level": 0
+         },
+         {
+          "text": "Up 5%",
+          "level": 1
+         }
+        ]
+       },
+       {
+        "name": "Logo",
+        "image": {
+         "part": "/ppt/media/logo.png",
+         "name": "Logo",
+         "description": "Red logo"
+        }
+       },
+       {
+        "name": "Table 1",
+        "table": [
+         [
+          "Q1",
+          "10\nunits"
+         ]
+        ]
+       }
+      ],
+      "notes": [
+       "Say hello",
+       "Then the numbers"
+      ]
+     },
+     {
+      "number": 2,
+      "hidden": true,
+      "layout": "Title and Content",
+      "shapes": [
+       {
+        "name": "Inner",
+        "paragraphs": [
+         {
+          "text": "In a group",
+          "level": 0
+         }
+        ]
+       },
+       {
+        "name": "Breaks",
+        "paragraphs": [
+         {
+          "text": "one\ntwo2",
+          "level": 0
+         }
+        ]
+       }
+      ],
+      "notes": []
+     }
+    ],
+    "images": [
+     {
+      "part": "/ppt/media/logo.png",
+      "content_type": "image/png",
+      "size": 74,
+      "sha256": "3eee8a7eed65b584c75d1969adf1da9ceb5b068330ddc90dd1b9fe505e03d883",
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAEUlEQVR4nAAEAPv/Av8AAAMAAwkBAvk/Y+MAAAAASUVORK5CYII="
+     }
+    ]
+   }
+  },
+  {
+   "note": "a Word document given to readPptx",
+   "result": {
+    "valid": false,
+    "problems": [
+     "kind"
+    ]
+   }
+  },
+  {
+   "note": "text, not a package",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   }
+  },
+  {
+   "note": "binary Word document (OLE compound file)",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   },
+   "differs": {
+    "problems[0]": "python-pptx 1.0.2 (CPython 3.15.0) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "password-protected document",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   },
+   "differs": {
+    "problems[0]": "python-pptx 1.0.2 (CPython 3.15.0) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "part name with ..",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "slides": [
+     {
+      "number": 1,
+      "hidden": false,
+      "layout": "Title and Content",
+      "shapes": [],
+      "notes": []
+     }
+    ],
+    "images": []
+   },
+   "skip": "python-pptx 1.0.2 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "part names equal but for case",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "slides": [
+     {
+      "number": 1,
+      "hidden": false,
+      "layout": "Title and Content",
+      "shapes": [],
+      "notes": []
+     }
+    ],
+    "images": []
+   },
+   "skip": "python-pptx 1.0.2 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "XML part with a DOCTYPE and an external entity",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "slides": [
+     {
+      "number": 1,
+      "hidden": false,
+      "layout": "Title and Content",
+      "shapes": [],
+      "notes": []
+     }
+    ],
+    "images": []
+   },
+   "skip": "python-pptx 1.0.2 does not refuse a DOCTYPE in the package's XML (ISO/IEC 29500-2 8.1.4) and gives the package's content"
+  },
+  {
+   "note": "XML that does not parse",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   }
+  },
+  {
+   "note": "main part missing",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   }
+  },
+  {
+   "note": "a part inflating 1000 times past 1 MiB",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "slides": [
+     {
+      "number": 1,
+      "hidden": false,
+      "layout": "Title and Content",
+      "shapes": [],
+      "notes": []
+     }
+    ],
+    "images": []
+   },
+   "skip": "python-pptx 1.0.2 has no limit on the compression ratio of this part and gives the package's content"
+  },
+  {
+   "note": "a part declaring 300000000 bytes",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "slides": [
+     {
+      "number": 1,
+      "hidden": false,
+      "layout": "Title and Content",
+      "shapes": [],
+      "notes": []
+     }
+    ],
+    "images": []
+   },
+   "skip": "python-pptx 1.0.2 does not check the size a ZIP entry declares and gives the package's content"
+  }
+ ]
+}

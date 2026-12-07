@@ -1,0 +1,243 @@
+{
+ "reference": "vsdx 0.6.1 (CPython 3.15.0)",
+ "cases": "read-vsdx.json",
+ "entries": [
+  {
+   "note": "shapes from a master with inherited and overridden text and shape data, a deleted data row, a group, a connector and its connections, a background page",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "pages": [
+     {
+      "name": "Flow",
+      "background": false,
+      "shapes": [
+       {
+        "id": "1",
+        "name": "Process.1",
+        "master": "Process",
+        "text": "Step one",
+        "data": [
+         {
+          "name": "Cost",
+          "label": "Cost",
+          "value": "120"
+         },
+         {
+          "name": "Owner",
+          "label": "Owner",
+          "value": ""
+         }
+        ]
+       },
+       {
+        "id": "2",
+        "name": "Process.2",
+        "master": "Process",
+        "text": "Process",
+        "data": [
+         {
+          "name": "Cost",
+          "label": "Cost",
+          "value": "0"
+         },
+         {
+          "name": "Owner",
+          "label": "Owner",
+          "value": "nobody"
+         }
+        ]
+       },
+       {
+        "id": "3",
+        "name": "Group",
+        "text": ""
+       },
+       {
+        "id": "4",
+        "parent": "3",
+        "name": "Inner",
+        "text": "Inside"
+       },
+       {
+        "id": "6",
+        "name": "Dynamic connector",
+        "text": "link"
+       }
+      ],
+      "connects": [
+       {
+        "from": "6",
+        "to": "1"
+       },
+       {
+        "from": "6",
+        "to": "2"
+       }
+      ]
+     },
+     {
+      "name": "Back",
+      "background": false,
+      "shapes": [
+       {
+        "id": "1",
+        "name": "Frame",
+        "text": "Company"
+       }
+      ],
+      "connects": []
+     }
+    ]
+   },
+   "differs": {
+    "pages[0].shapes[0].data": "vsdx 0.6.1 keeps a shape data row the shape deletes (Del=\"1\")",
+    "pages[0].shapes[0].name": "vsdx 0.6.1 gives the universal name (NameU, Process.1), not the shape's name",
+    "pages[1].background": "the vsdx 0.6.1 API does not tell background pages"
+   }
+  },
+  {
+   "note": "a Word document given to readVsdx",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   },
+   "differs": {
+    "problems[0]": "vsdx 0.6.1 (CPython 3.15.0) fails on a package without its main part and does not say it is another kind of document"
+   }
+  },
+  {
+   "note": "text, not a package",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   }
+  },
+  {
+   "note": "binary Word document (OLE compound file)",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   },
+   "differs": {
+    "problems[0]": "vsdx 0.6.1 (CPython 3.15.0) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "password-protected document",
+   "result": {
+    "valid": false,
+    "problems": [
+     "not_package"
+    ]
+   },
+   "differs": {
+    "problems[0]": "vsdx 0.6.1 (CPython 3.15.0) reports 'not_package' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "part name with ..",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "pages": [
+     {
+      "name": "P",
+      "background": false,
+      "shapes": [],
+      "connects": []
+     }
+    ]
+   },
+   "skip": "vsdx 0.6.1 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "part names equal but for case",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "pages": [
+     {
+      "name": "P",
+      "background": false,
+      "shapes": [],
+      "connects": []
+     }
+    ]
+   },
+   "skip": "vsdx 0.6.1 does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "XML part with a DOCTYPE and an external entity",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "pages": [
+     {
+      "name": "P",
+      "background": false,
+      "shapes": [],
+      "connects": []
+     }
+    ]
+   },
+   "skip": "vsdx 0.6.1 does not refuse a DOCTYPE in the package's XML (ISO/IEC 29500-2 8.1.4) and gives the package's content"
+  },
+  {
+   "note": "XML that does not parse",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   }
+  },
+  {
+   "note": "main part missing",
+   "result": {
+    "valid": false,
+    "problems": [
+     "malformed"
+    ]
+   }
+  },
+  {
+   "note": "a part inflating 1000 times past 1 MiB",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "pages": [
+     {
+      "name": "P",
+      "background": false,
+      "shapes": [],
+      "connects": []
+     }
+    ]
+   },
+   "skip": "vsdx 0.6.1 has no limit on the compression ratio of this part and gives the package's content"
+  },
+  {
+   "note": "a part declaring 300000000 bytes",
+   "result": {
+    "valid": true,
+    "problems": [],
+    "pages": [
+     {
+      "name": "P",
+      "background": false,
+      "shapes": [],
+      "connects": []
+     }
+    ]
+   },
+   "skip": "vsdx 0.6.1 does not check the size a ZIP entry declares and gives the package's content"
+  }
+ ]
+}

@@ -1,0 +1,213 @@
+{
+ "reference": "MisterDiagram v0.1.0-beta.9, crate misterdiagram-vsdx (Rust 1.99.1)",
+ "cases": "read-vsdx.json",
+ "entries": [
+  {
+   "note": "shapes from a master with inherited and overridden text and shape data, a deleted data row, a group, a connector and its connections, a background page",
+   "result": {
+    "pages": [
+     {
+      "background": false,
+      "connects": [
+       {
+        "from": "6",
+        "to": "1"
+       },
+       {
+        "from": "6",
+        "to": "2"
+       }
+      ],
+      "name": "Flow",
+      "shapes": [
+       {
+        "data": [
+         {
+          "label": "Cost",
+          "name": "Cost",
+          "value": "120"
+         }
+        ],
+        "id": "1",
+        "master": "Process",
+        "name": "Step one",
+        "text": "Step one"
+       },
+       {
+        "data": [
+         {
+          "label": "Cost",
+          "name": "Cost",
+          "value": "0"
+         },
+         {
+          "label": "Owner",
+          "name": "Owner",
+          "value": "nobody"
+         }
+        ],
+        "id": "2",
+        "master": "Process",
+        "name": "Process.2",
+        "text": "Process"
+       },
+       {
+        "id": "3",
+        "name": "Group",
+        "text": ""
+       },
+       {
+        "id": "4",
+        "name": "Inner",
+        "parent": "3",
+        "text": "Inside"
+       },
+       {
+        "id": "6",
+        "name": "Dynamic connector",
+        "text": "link"
+       }
+      ]
+     },
+     {
+      "background": true,
+      "connects": [],
+      "name": "Back",
+      "shapes": [
+       {
+        "id": "1",
+        "name": "Frame",
+        "text": "Company"
+       }
+      ]
+     }
+    ],
+    "problems": [],
+    "valid": true
+   }
+  },
+  {
+   "note": "a Word document given to readVsdx",
+   "result": {
+    "problems": [
+     "kind"
+    ],
+    "valid": false
+   }
+  },
+  {
+   "note": "text, not a package",
+   "result": {
+    "problems": [
+     "not_package"
+    ],
+    "valid": false
+   }
+  },
+  {
+   "note": "binary Word document (OLE compound file)",
+   "result": {
+    "problems": [
+     "legacy"
+    ],
+    "valid": false
+   }
+  },
+  {
+   "note": "password-protected document",
+   "result": {
+    "problems": [
+     "legacy"
+    ],
+    "valid": false
+   },
+   "differs": {
+    "problems[0]": "MisterDiagram v0.1.0-beta.9, crate misterdiagram-vsdx (Rust 1.99.1) reports 'legacy' here: it does not tell a legacy binary document from an encrypted one"
+   }
+  },
+  {
+   "note": "part name with ..",
+   "result": {
+    "pages": [
+     {
+      "background": false,
+      "connects": [],
+      "name": "P",
+      "shapes": []
+     }
+    ],
+    "problems": [],
+    "valid": true
+   },
+   "skip": "MisterDiagram v0.1.0-beta.9, crate misterdiagram-vsdx does not check OPC part names (ISO/IEC 29500-2 6.2.2: no '..' segment, no two names equal but for case) and gives the package's content"
+  },
+  {
+   "note": "part names equal but for case",
+   "result": {
+    "problems": [
+     "part_name"
+    ],
+    "valid": false
+   }
+  },
+  {
+   "note": "XML part with a DOCTYPE and an external entity",
+   "result": {
+    "problems": [
+     "dtd"
+    ],
+    "valid": false
+   }
+  },
+  {
+   "note": "XML that does not parse",
+   "result": {
+    "problems": [
+     "malformed"
+    ],
+    "valid": false
+   }
+  },
+  {
+   "note": "main part missing",
+   "result": {
+    "problems": [
+     "malformed"
+    ],
+    "valid": false
+   }
+  },
+  {
+   "note": "a part inflating 1000 times past 1 MiB",
+   "result": {
+    "pages": [
+     {
+      "background": false,
+      "connects": [],
+      "name": "P",
+      "shapes": []
+     }
+    ],
+    "problems": [],
+    "valid": true
+   },
+   "skip": "MisterDiagram v0.1.0-beta.9, crate misterdiagram-vsdx has no limit on the compression ratio of this part and gives the package's content"
+  },
+  {
+   "note": "a part declaring 300000000 bytes",
+   "result": {
+    "pages": [
+     {
+      "background": false,
+      "connects": [],
+      "name": "P",
+      "shapes": []
+     }
+    ],
+    "problems": [],
+    "valid": true
+   },
+   "skip": "MisterDiagram v0.1.0-beta.9, crate misterdiagram-vsdx does not check the size a ZIP entry declares and gives the package's content"
+  }
+ ]
+}
