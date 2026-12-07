@@ -6,6 +6,8 @@
    "note": "a macro-enabled Word document: VBA project and its data, ribbon customization, attached template, DDEAUTO field, MACROBUTTON fields (replaced by their text), embedded package object with its preview; the hyperlink stays",
    "input": [
     "ext_rels=2 (hyperlinks 1)",
+    "oleobj:1",
+    "olevba:vba",
     "dde='DDEAUTO c:\\\\\\\\windows\\\\\\\\system32\\\\\\\\cmd.exe \"/k calc\" \\n MACROBUTTON ShowSecret Click here \\n MACROBUTTON Go Press to go'"
    ],
    "output_sha256": "13418823df01fa3580181974319f6c79f950ae6be05d3a1dd07f4a4109d13b45",
@@ -18,11 +20,15 @@
    "note": "hyperlinks only: the link goes, its text and the macros stay",
    "input": [
     "ext_rels=2 (hyperlinks 1)",
+    "oleobj:1",
+    "olevba:vba",
     "dde='DDEAUTO c:\\\\\\\\windows\\\\\\\\system32\\\\\\\\cmd.exe \"/k calc\" \\n MACROBUTTON ShowSecret Click here \\n MACROBUTTON Go Press to go'"
    ],
-   "output_sha256": "f0b4611939305bb40ecc812966a6d9b159ff2996510e2dfd19f793ab0dd86cbb",
+   "output_sha256": "f5f3af1288ac5c24e1aafc243bd7b9bd0a1663cbea30d3418160b9e2ddfabe82",
    "output": [
     "ext_rels=1 (hyperlinks 0)",
+    "oleobj:1",
+    "olevba:vba",
     "dde='DDEAUTO c:\\\\\\\\windows\\\\\\\\system32\\\\\\\\cmd.exe \"/k calc\" \\n MACROBUTTON ShowSecret Click here \\n MACROBUTTON Go Press to go'"
    ],
    "flagged": true,
@@ -31,7 +37,9 @@
   {
    "note": "a macro-enabled workbook: VBA project, Excel 4.0 macro sheet with its Auto_Open name, a link to another workbook with its formulas and names, a data connection",
    "input": [
-    "ext_rels=1 (hyperlinks 0)"
+    "ext_rels=1 (hyperlinks 0)",
+    "oleobj:1",
+    "olevba:vba"
    ],
    "output_sha256": "5545d05ec8fd53c3250907656efd32bf579a014cc6834379d86cf3af05a4a257",
    "output": [],

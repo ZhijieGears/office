@@ -246,7 +246,9 @@ func sanitizeCases() []m {
 		},
 		RootRels: []rel{{"rUI", "http://schemas.microsoft.com/office/2007/relationships/ui/extensibility", "customUI/customUI14.xml", false}},
 		Extra: []extra{
-			{"word/vbaProject.bin", []byte("VBA"), "application/vnd.ms-office.vbaProject"},
+			{"word/vbaProject.bin", vbaProject("{5A8C6E43-1B2D-4F70-9E81-3C4D5E6F7A80}",
+				module{"ThisDocument", "1Normal.ThisDocument", ""},
+				module{"Module1", "", "Sub AutoOpen()\n    Shell \"calc.exe\"\nEnd Sub\n"}), "application/vnd.ms-office.vbaProject"},
 			{"word/_rels/vbaProject.bin.rels", rels(rel{"rD", "http://schemas.microsoft.com/office/2006/relationships/wordVbaData", "vbaData.xml", false}), ""},
 			{"word/vbaData.xml", decl + `<wne:vbaSuppData xmlns:wne="http://schemas.microsoft.com/office/word/2006/wordml"/>`, "application/vnd.ms-word.vbaData+xml"},
 			{"word/embeddings/oleObject1.bin", []byte("OLE"), ""},
@@ -290,7 +292,8 @@ func sanitizeCases() []m {
 			{"rConn", rt + "connections", "connections.xml", false},
 		},
 		Extra: []extra{
-			{"xl/vbaProject.bin", []byte("VBA"), "application/vnd.ms-office.vbaProject"},
+			{"xl/vbaProject.bin", vbaProject("{2F4B6D81-9A3C-4E5D-8B7F-1C2D3E4F5A60}",
+				module{"ThisWorkbook", "0{00020819-0000-0000-C000-000000000046}", "Private Sub Workbook_Open()\n    Shell \"calc.exe\"\nEnd Sub\n"}), "application/vnd.ms-office.vbaProject"},
 			{"xl/externalLinks/externalLink1.xml", ext, ox + "spreadsheetml.externalLink+xml"},
 			{"xl/externalLinks/_rels/externalLink1.xml.rels", rels(rel{"rP", rt + "externalLinkPath", "file:///C:/other.xlsx", true}), ""},
 			{"xl/connections.xml", decl + `<connections xmlns="` + nsS + `"><connection id="1" name="q" type="5" refreshOnLoad="1"/></connections>`, ox + "spreadsheetml.connections+xml"},
