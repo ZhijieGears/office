@@ -12,15 +12,22 @@ func TestPreparationOutsideTheTimedCalls(t *testing.T) {
 	prepared := 0
 	var ran []any
 	p := Part{Name: "p", Candidates: []Candidate{{
-		Name:    "c",
-		Prepare: func(k map[string]any) any { prepared++; return k["x"] },
-		Run:     func(in any) any { ran = append(ran, in); return nil },
+		Name: "untimed",
+		Run:  func(in any) any { return in },
+	}, {
+		Name:      "c",
+		Footprint: "c",
+		Prepare:   func(k map[string]any) any { prepared++; return k["x"] },
+		Run:       func(in any) any { ran = append(ran, in); return nil },
 	}, {
 		Name: "plain",
 		Run:  func(in any) any { return in },
 	}}}
 	cases := []map[string]any{{"x": 1}, {"x": 2}, {"x": 3}}
-	cands := p.BenchCandidates(cases, nil)
+	cands := p.BenchCandidates(cases)
+	if len(cands) != 1 || cands[0].Index != 1 {
+		t.Fatalf("timed candidates %+v: want only c, at its index in the part (a candidate without a footprint is not timed)", cands)
+	}
 	if prepared != len(cases) {
 		t.Fatalf("prepared %d times for %d cases", prepared, len(cases))
 	}
@@ -32,7 +39,7 @@ func TestPreparationOutsideTheTimedCalls(t *testing.T) {
 	if prepared != len(cases) || !reflect.DeepEqual(ran, []any{1, 1, 2, 2, 3, 3}) {
 		t.Errorf("timed calls prepared again (%d) or ran on %v", prepared, ran)
 	}
-	if got := p.Candidates[1].Input(cases[1]); !reflect.DeepEqual(got, cases[1]) {
+	if got := p.Candidates[2].Input(cases[1]); !reflect.DeepEqual(got, cases[1]) {
 		t.Errorf("a candidate without Prepare gets %v, want the case itself", got)
 	}
 }

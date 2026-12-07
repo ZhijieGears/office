@@ -1,6 +1,6 @@
 """The 消毒 reference: oletools 0.60.2 (oleid, olevba, msodde) on the files bench/oletools writes.
 
-Usage: python -I native/oletools_check.py <dir> [<n>...]. For each <n>-in.<ext> and <n>-out.<ext> it prints what
+Usage: python -I oletools/check.py <dir> [<n>...]. For each <n>-in.<ext> and <n>-out.<ext> it prints what
 oleid, olevba, oleobj and msodde find: VBA and Excel 4.0 macros, OLE parts (embedded objects and VBA projects),
 fields msodde does not know to be harmless (DDE and the like), OLE object pools and external relationships.
 oleid counts every external relationship, hyperlinks included, and the default sanitize keeps hyperlinks, so the

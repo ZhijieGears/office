@@ -1,5 +1,5 @@
 // Command oletools writes Office files and this Gear's sanitized output of them into the directory given as the
-// first argument (<n>-in.<ext> and <n>-out.<ext>), for native/oletools_check.py, which runs oletools 0.60.2's
+// first argument (<n>-in.<ext> and <n>-out.<ext>), for check.py beside it, which runs oletools 0.60.2's
 // oleid, olevba and msodde on them as the 消毒 reference (candidates.yaml). With more arguments it sanitizes those
 // files (with the default params); without, the valid cases of tests/cases/sanitize.json.
 package main

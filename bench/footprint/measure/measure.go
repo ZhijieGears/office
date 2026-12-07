@@ -11,7 +11,11 @@ import (
 )
 
 func Run(part string, prepare func(c map[string]any) any, run func(in any) any) {
-	bench.Footprint(func() []any {
+	bench.Footprint(Inputs(part, prepare), Runner(run))
+}
+
+func Inputs(part string, prepare func(c map[string]any) any) func() []any {
+	return func() []any {
 		if part == "" {
 			return nil
 		}
@@ -32,9 +36,13 @@ func Run(part string, prepare func(c map[string]any) any, run func(in any) any) 
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 		return nil
-	}, func(in any) {
+	}
+}
+
+func Runner(run func(in any) any) func(any) {
+	return func(in any) {
 		if run != nil {
 			run(in)
 		}
-	})
+	}
 }

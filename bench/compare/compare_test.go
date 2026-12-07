@@ -41,11 +41,11 @@ func BenchmarkParts(b *testing.B) {
 		b.Fatal(err)
 	}
 	for _, p := range parts {
-		cases, echo, err := p.Cases(root)
+		cases, _, err := p.Cases(root)
 		if err != nil {
 			b.Fatal(err)
 		}
-		cands := p.BenchCandidates(cases, echo)
-		b.Run(p.Name, func(b *testing.B) { bench.Part(b, p.OwnIndex(), cands) })
+		cands := p.BenchCandidates(cases)
+		b.Run(p.Name, func(b *testing.B) { bench.Part(b, cands) })
 	}
 }

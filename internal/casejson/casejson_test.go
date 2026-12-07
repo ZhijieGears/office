@@ -85,3 +85,24 @@ func TestMatchesLeavesOutWhatIsNotCompared(t *testing.T) {
 		t.Errorf("Expected = %v, want %v", Expected(c, inputs, echo), want)
 	}
 }
+
+func TestNestedEchoPaths(t *testing.T) {
+	var c map[string]any
+	if err := Decode([]byte(`{"x": 1, "symbols": [{"text": "A1", "position": [1, 2]}, {"text": "B2", "position": [3, 4]}], "meta": {"reader": "r1", "count": 2}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	inputs, echo := []string{"x"}, []string{"symbols.position", "meta.reader"}
+	for _, k := range []struct {
+		name string
+		got  any
+		want bool
+	}{
+		{"echoed fields differ inside lists and objects", map[string]any{"symbols": []any{map[string]any{"text": "A1", "position": []int{9, 9}}, map[string]any{"text": "B2"}}, "meta": map[string]any{"reader": "r2", "count": 2}}, true},
+		{"a compared field inside differs", map[string]any{"symbols": []any{map[string]any{"text": "A1"}, map[string]any{"text": "B3"}}, "meta": map[string]any{"count": 2}}, false},
+		{"a compared field next to the echoed one differs", map[string]any{"symbols": []any{map[string]any{"text": "A1"}, map[string]any{"text": "B2"}}, "meta": map[string]any{"reader": "r1", "count": 3}}, false},
+	} {
+		if Matches(k.got, c, inputs, echo) != k.want {
+			t.Errorf("%s: Matches = %v, want %v", k.name, !k.want, k.want)
+		}
+	}
+}

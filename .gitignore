@@ -1,4 +1,4 @@
 # go test -cpuprofile and -c leave the test binary here; it must not be committed.
 *.test
-# Python bytecode that tests/make/make.py leaves behind.
-__pycache__/
+# cargo run in bench/adapt/stetdoc/wasm outside build.sh (which builds in a temporary directory).
+target/
