@@ -1,5 +1,5 @@
 {
- "reference": "office_oxide 0.1.17 (Rust 1.99.1)",
+ "reference": {"name": "office_oxide", "version": "0.1.17", "runtime": "Rust 1.99.1"},
  "cases": "read-xlsx.json",
  "not_expressed": {
   "styles": "the script does not map cell styles",

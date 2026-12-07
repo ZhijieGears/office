@@ -1,5 +1,5 @@
 {
- "reference": "oletools 0.60.2 (oleid, olevba, oleobj and msodde, as bench/oletools/check.py runs them; CPython 3.15.0)",
+ "reference": {"name": "oletools", "version": "0.60.2", "runtime": "CPython 3.15.0", "settings": "oleid, olevba, oleobj and msodde, as bench/oletools/check.py runs them"},
  "cases": "sanitize.json",
  "entries": [
   {

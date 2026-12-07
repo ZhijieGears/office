@@ -1,5 +1,5 @@
 {
- "reference": "stetdoc-core 0.9.6 (Rust 1.99.1); the written file read back by this Gear's readDocx",
+ "reference": {"name": "stetdoc", "version": "0.9.6", "runtime": "Rust 1.99.1", "settings": "the library crate stetdoc-core; the written file read back by this Gear's readDocx"},
  "cases": "accept-revisions.json",
  "entries": [
   {

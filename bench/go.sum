@@ -1,5 +1,5 @@
-github.com/ZhijieGears/devkit/go v0.14.1 h1:vf2NoGWhLd+go3FK6VmEFaQqnWts+WfBRA42cflYCic=
-github.com/ZhijieGears/devkit/go v0.14.1/go.mod h1:PP+5/ZLPkJgU3gdPQoIf4XJOVowAGXrJ35RWKHynSG8=
+github.com/ZhijieGears/devkit/go v0.15.0 h1:Gn3EPh/FdFD1keYpC+Udln5MdYiilASqxvMSxHQy3ts=
+github.com/ZhijieGears/devkit/go v0.15.0/go.mod h1:PP+5/ZLPkJgU3gdPQoIf4XJOVowAGXrJ35RWKHynSG8=
 github.com/ZhijieGears/gearkit/go v0.5.1 h1:1pksVPHIcyJDcuHlYfIfPoErijFEpSlF8QnE6DLdk9o=
 github.com/ZhijieGears/gearkit/go v0.5.1/go.mod h1:7ltc2zUQ8sFJIyxahunkOBYz/YnXPehSgrwC6/ch0Wo=
 github.com/beevik/etree v1.4.1 h1:PmQJDDYahBGNKDcpdX8uPy1xRCwoCGVUiW669MEirVI=

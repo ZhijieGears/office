@@ -3,13 +3,13 @@
 - 契约：[`contract/openapi.yaml`](contract/openapi.yaml)；清单：[`gear.yaml`](gear.yaml)。
 - 各语言的实现都要通过的用例：`tests/cases/<操作>.json`，一个操作一个文件（`operation`、`cases`），由 `tests/make`（Go 程序，`go run ./tests/make tests`）生成，测试重新生成并逐字节核对：每个文件都在生成器里一个部件一个部件写出来，期望的结果照写进去的内容手写，不来自任何读取程序，所以每个用例的 `source` 是 `reference`。每个用例是一批里的一项：`params` 是整批共用的参数，`gear_test.go` 的 `batch` 写明哪几个字段组成请求里的一项，`note` 说明这个用例测什么，其余字段是这一项的结果；`batch` 的字段为空时，用例的 `request` 是整个请求，其余字段是整个响应。
 - 写出文件的操作（接受修订、合并、拆分、消毒、清除隐藏信息），用例里每个输出的文件写成它装的东西：`parts` 是包里排好序的部件名，`read` 是同类的读取操作读它得到的结果；测试与对比程序读回输出再比。
-- 和别的实现的差分核对：`tests/sources/<参照>-<用例文件>.json` 存参照在同一批用例上的输出（`reference` 写明版本；写出的文件存原字节，测试用本 Gear 的读取操作读回），`reference_test.go` 逐条与用例的期望值比，只略过文件里写明理由的字段（`not_expressed` 是参照给不出的，条目的 `differs` 是参照答得不同的，`skip` 是整条不比的）。导出的方法：照各参照原来的对比程序（提交 9077aa1 里的 `bench/native` 与 `bench/<参照>`）跑一遍全部用例，把每个用例的结果原样写出：
+- 和别的实现的差分核对：`tests/sources/<参照>-<用例文件>.json` 存参照在同一批用例上的输出（头部 `reference` 写明 `name`（与 `candidates.yaml` 里的候选名一字不差）、`version`、`runtime` 与可不写的 `settings`；写出的文件存原字节，测试用本 Gear 的读取操作读回），`reference_test.go` 逐条与用例的期望值比，只略过文件里写明理由的字段（`not_expressed` 是参照给不出的，条目的 `differs` 是参照答得不同的，`skip` 是整条不比的）。导出的方法：照各参照原来的对比程序（提交 9077aa1 里的 `bench/native` 与 `bench/<参照>`）跑一遍全部用例，把每个用例的结果原样写出：
   - `python-docx-read-docx.json`：python-docx 1.2.0（`uv run --no-project --with python-docx==1.2.0`，CPython 3.15.0）。
   - `python-pptx-read-pptx.json`：python-pptx 1.0.2（同上，`--with python-pptx==1.0.2`）。
   - `openpyxl-read-xlsx.json`：openpyxl 3.1.5（同上，`--with openpyxl==3.1.5`）。
   - `calamine-read-xlsx.json`、`office_oxide-read-xlsx.json`：calamine 0.39.0、office_oxide 0.1.17（Rust 1.99.1，`cargo run --release --locked`，版本由原来的 `Cargo.lock` 钉住）。
   - `docx-revisions-accept-revisions.json`：docx-revisions 0.1.5 与 python-docx 1.2.0（uv，同上）。
-  - `stetdoc-accept-revisions.json`：stetdoc-core 0.9.6（Rust，同上）。
+  - `stetdoc-accept-revisions.json`：stetdoc 0.9.6 的库 crate stetdoc-core（Rust，同上）。
   - `docxcompose-compose-docx.json`：docxcompose 2.2.0 与 python-docx 1.2.0（uv，同上；找标记段落改为只拼 `w:t` 的文字，原来的 `itertext` 在 python-docx 1.2.0 的元素上把文字重复三遍）。
   - `vsdx-read-vsdx.json`：vsdx 0.6.1（uv，同上）。
   - `MisterDiagram-read-vsdx.json`：MisterDiagram v0.1.0-beta.9 的 misterdiagram-vsdx（Rust，按 Git 标签，同上）。

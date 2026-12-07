@@ -24,10 +24,23 @@ import (
 // cannot give at all; an entry's Differs are the fields where it gives another answer, and Skip says why an
 // entry is not compared. Each reason is written next to the field.
 type referenceFile struct {
-	Reference    string            `json:"reference"`
+	Reference    referenceHeader   `json:"reference"`
 	Cases        string            `json:"cases"`
 	NotExpressed map[string]string `json:"not_expressed"`
 	Entries      []referenceEntry  `json:"entries"`
+}
+
+// referenceHeader names the reference exactly as candidates.yaml does, with the version and runtime the outputs came
+// from and how it was called (launchpad docs/platform/gears.md section 2.4).
+type referenceHeader struct {
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	Runtime  string `json:"runtime"`
+	Settings string `json:"settings"`
+}
+
+func (h referenceHeader) complete() bool {
+	return h.Name != "" && h.Version != "" && h.Runtime != ""
 }
 
 type referenceEntry struct {
@@ -64,8 +77,8 @@ func referenceProblems(t *testing.T, r referenceFile) []string {
 		byNote[fmt.Sprint(c["note"])] = c
 	}
 	var out []string
-	if r.Reference == "" {
-		out = append(out, "no reference name and version")
+	if !r.Reference.complete() {
+		out = append(out, "the reference header lacks name, version or runtime")
 	}
 	seen := map[string]bool{}
 	for _, e := range r.Entries {
@@ -232,7 +245,7 @@ func TestDropLeavesOutPaths(t *testing.T) {
 // output's SHA-256: oletools inspects files, so its verdict holds for those bytes only (launchpad
 // docs/platform/gears.md section 2.4).
 type oletoolsFile struct {
-	Reference string          `json:"reference"`
+	Reference referenceHeader `json:"reference"`
 	Cases     string          `json:"cases"`
 	Entries   []oletoolsEntry `json:"entries"`
 }
@@ -257,8 +270,8 @@ func TestOletoolsFindsNothingLeftInTheSanitizedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := readCases(t, filepath.Join("tests", "cases", o.Cases))
-	if o.Reference == "" || len(o.Entries) != len(f.Cases) {
-		t.Fatalf("reference %q, %d entries for %d cases", o.Reference, len(o.Entries), len(f.Cases))
+	if !o.Reference.complete() || len(o.Entries) != len(f.Cases) {
+		t.Fatalf("reference %+v, %d entries for %d cases", o.Reference, len(o.Entries), len(f.Cases))
 	}
 	s := serverWith(t, dataDir(t), gearkit.Config{})
 	path := paths(t)[f.Operation]

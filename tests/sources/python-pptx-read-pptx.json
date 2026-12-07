@@ -1,5 +1,5 @@
 {
- "reference": "python-pptx 1.0.2 (CPython 3.15.0)",
+ "reference": {"name": "python-pptx", "version": "1.0.2", "runtime": "CPython 3.15.0"},
  "cases": "read-pptx.json",
  "entries": [
   {

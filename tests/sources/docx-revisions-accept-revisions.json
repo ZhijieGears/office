@@ -1,5 +1,5 @@
 {
- "reference": "docx-revisions 0.1.5 with python-docx 1.2.0 (CPython 3.15.0); the written file read back by this Gear's readDocx",
+ "reference": {"name": "docx-revisions", "version": "0.1.5", "runtime": "CPython 3.15.0", "settings": "with python-docx 1.2.0; the written file read back by this Gear's readDocx"},
  "cases": "accept-revisions.json",
  "entries": [
   {

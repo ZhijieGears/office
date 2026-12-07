@@ -1,5 +1,5 @@
 {
- "reference": "mat2 0.15.0 (libmat2's MSOfficeParser.remove_all; CPython 3.14.4 with the system's PyGObject 3.56.2 and pycairo 1.27.0, mutagen 1.48.1; its PDF parser left out, the Poppler introspection data not being installed); the written file read back by this Gear's readDocx, readXlsx or readPptx",
+ "reference": {"name": "mat2", "version": "0.15.0", "runtime": "CPython 3.14.4 with the system's PyGObject 3.56.2 and pycairo 1.27.0, mutagen 1.48.1", "settings": "libmat2's MSOfficeParser.remove_all; its PDF parser left out, the Poppler introspection data not being installed; the written file read back by this Gear's readDocx, readXlsx or readPptx"},
  "cases": "remove-hidden.json",
  "not_expressed": {
   "extension": "mat2 0.15.0 keeps the file's own extension and does not return it",

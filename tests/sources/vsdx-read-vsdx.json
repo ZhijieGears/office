@@ -1,5 +1,5 @@
 {
- "reference": "vsdx 0.6.1 (CPython 3.15.0)",
+ "reference": {"name": "vsdx", "version": "0.6.1", "runtime": "CPython 3.15.0"},
  "cases": "read-vsdx.json",
  "entries": [
   {

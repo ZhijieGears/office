@@ -1,5 +1,5 @@
 {
- "reference": "calamine 0.39.0 (Rust 1.99.1)",
+ "reference": {"name": "calamine", "version": "0.39.0", "runtime": "Rust 1.99.1"},
  "cases": "read-xlsx.json",
  "not_expressed": {
   "styles": "the script does not map cell styles",
