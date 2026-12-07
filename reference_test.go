@@ -33,8 +33,6 @@ type referenceEntry struct {
 	Skip    string            `json:"skip"`
 }
 
-// The reference's result for every case, compared with the case's expected values, which the case tests hold this
-// Gear's answers to: entry by entry, leaving out only the fields named with a reason.
 func TestReferenceOutputs(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("tests", "sources", "*.json"))
 	if len(files) == 0 {
@@ -141,9 +139,6 @@ func normalized(a, b any) (any, any, error) {
 
 var pathStep = regexp.MustCompile(`^([^.\[]+)((?:\[\d+\])*)`)
 
-// dropAll leaves out the given paths. A path is field names joined by dots, each optionally followed by list
-// indexes ("sheets[0].rows[2].hidden"); a field name met on a list applies to every element, and an indexed element
-// is replaced by null so that the elements after it keep their places.
 func dropAll(v any, paths []string) any {
 	for _, p := range paths {
 		v = drop(v, p)
