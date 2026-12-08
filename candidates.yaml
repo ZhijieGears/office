@@ -5,7 +5,7 @@ load:
 functions:
   docx 内容与结构：段落、标题层级、表格、图片、批注、修订:
   - part: docx 读取
-    status: 已发布
+    status: 已选定
     rewrite: {condition: flawed, why: '所有候选都有缺陷：python-docx 只过 7/21（没有修订、脚注尾注与图片的结构），Open XML SDK、Apache POI、docx4j 与 LibreOffice 要另起 .NET、JVM 或 soffice 服务，docx4j 当前版本还有未修的漏洞；自己的实现用例全过、进程内、比 python-docx 在它过的用例上快约 4.5 倍。加适配层补不上：python-docx 的对象模型里没有修订、脚注尾注与图片的结构，要从它底下的 XML 自己解析，等于重写；别的候选要的运行时与服务是部署形态，适配层去不掉'}
     note: 段落（样式、标题层级、列表层级、图片、批注锚点）、表格（合并单元格、嵌套）、页眉页脚、脚注尾注、批注、修订（读出但不并入正文）；读 Strict 与 Transitional 两种命名空间；包的限额与 DTD、路径穿越、压缩炸弹、加密、二进制旧格式都报成文件的问题。比较时各候选读同一批文件，比结构化的结果
     refs:
@@ -104,7 +104,7 @@ functions:
     - {name: mattn/docx2md, project: 'https://github.com/mattn/docx2md', version: 0.0.13, lang: go, license: MIT, fit: {extras: none, released: '2026-03-27', commits: 0, license_use: project, deploy: 进程内，纯 Go 模块, vulns: none}, why: 转 Markdown，只保留段落、标题与简单表格，没有批注、修订、页眉页脚}
   xlsx 读取：多表、合并单元格、公式值与公式文本、样式、大文件流式读:
   - part: xlsx 读取
-    status: 已发布
+    status: 已选定
     rewrite: {condition: flawed, why: '所有候选都有缺陷：office_oxide 在它过的 7 个用例上比自己的快约 3.3 倍，但主要用例不过、压缩炸弹与 DTD 照常读、进 Go 要 cgo 或 WASM；calamine 与 umya-spreadsheet 只过报错路径；excelize 只过 8/17、不查压缩比；openpyxl 只过 3/17；自己的实现用例全过、进程内。加适配层补不上：excelize 的 API 不给定义名的 hidden、分不出 very_hidden 与宏表，office_oxide 把数字转成 f64、不给共享公式的文本，这些在库的模型里已经丢了，要自己解析 XML；压缩比要在库解开条目之前查，等于先用自己的实现打开整包'}
     note: 多张表（工作表、图表表、宏表、对话框表与隐藏状态）、合并单元格、公式值与公式文本（共享公式按位置平移、数组公式）、日期按数字格式（1900 与 1904 两种日期系统）、样式、定义名；工作表按流式读，行窗口之后停止解析，窗口之后的合并区域照样找到。比较时各候选读同一批文件
     refs:
@@ -205,7 +205,7 @@ functions:
     - {name: unioffice, project: 'https://github.com/unidoc/unioffice', version: 2.15.0, lang: go, license: 商业许可（要付费的 license key）, fit: {extras: 读写三种格式、转 PDF, released: '2026-11-13', commits: 18, license_use: none, deploy: 进程内，纯 Go 模块, vulns: none}, why: 商业许可，没有 license key 不能用，不能放进项目，也不能当重写的蓝本}
     - {name: baliance/gooxml, project: 'https://github.com/baliance/gooxml', version: 1.39.0, lang: go, license: AGPL-3.0, fit: {extras: none, released: '2025-01-03', commits: 18, license_use: none, deploy: 进程内，纯 Go 模块, vulns: none}, why: unioffice 的前身，许可 AGPL-3.0 不能放进项目}
   - part: xlsx 大文件流式读
-    status: 已发布
+    status: 已选定
     rewrite: {condition: flawed, why: '所有候选都有缺陷：excelize 慢约 7 倍、分配约 5.2 倍，xlsx 读取里另有 9 个用例不过；OpenXLSX 用 DOM 把整张表读进内存；原生测的 Rust 与 Python 候选在 xlsx 读取里就主要用例不过；自己的实现两种读法都对、窗口读完就停。加适配层补不上：excelize 慢在它把整个条目读进内存再建行（ReadZipReader），是库本身的读法'}
     note: 一张 20000 行、5 列的工作表（对比程序里按固定的内容生成，bench/cases/large.go），整张读与只读前 100 行两种；只读窗口时读完就停，窗口之后的合并区域照样找到。只有 Go 的候选在这里比（生成的文件不进用例 JSON），别的语言的候选在 xlsx 读取的用例上比
     refs:
@@ -307,7 +307,7 @@ functions:
     - {name: baliance/gooxml, project: 'https://github.com/baliance/gooxml', version: 1.39.0, lang: go, license: AGPL-3.0, fit: {extras: none, released: '2025-01-03', commits: 18, license_use: none, deploy: 进程内，纯 Go 模块, vulns: none}, why: unioffice 的前身，许可 AGPL-3.0 不能放进项目}
   pptx 文本、图片、备注提取:
   - part: pptx 读取
-    status: 已发布
+    status: 已选定
     rewrite: {condition: flawed, why: '所有候选都有缺陷：python-pptx 只过 6/13、在它过的用例上慢约 6 倍、要 Python 运行时，Apache POI 与 Open XML SDK 要另起 JVM 或 .NET 服务；自己的实现用例全过、进程内。加适配层补不上：python-pptx 不过的用例要从它底下的 XML 自己解析，等于重写，它与 POI、Open XML SDK 要的运行时是部署形态，适配层去不掉'}
     note: 按放映顺序读幻灯片（隐藏的标出）、版式名、标题、形状的文字段落与层级、组合与表格、图片、演讲者备注；比较时各候选读同一批文件
     refs:
@@ -381,7 +381,7 @@ functions:
     - {name: pptx2json, project: 'https://www.npmjs.com/package/pptx2json', version: 0.0.10, lang: javascript, license: MIT, fit: {extras: none, released: '2024-07-07', commits: 0, license_use: project, deploy: 单独的 Node.js 服务，要 Node 运行时, vulns: none}, why: 近一年没有发布，0.0.x}
   接受修订（清除隐藏信息在 F2）:
   - part: 接受修订
-    status: 已发布
+    status: 已选定
     delivery: {candidate: stetdoc, form: wasm, why: '嵌进 Go 先用 WASM（launchpad gears.md 2.3 节第二步）：构建仍是纯 Go，不要 C 工具链；每个文件约 0.15 ms，跨 WASM 边界的零点几微秒可以忽略。它以这种形态通过适配，但慢于自己的实现，没有选'}
     rewrite: {condition: flawed, why: '所有候选都有缺陷：stetdoc 单独用分不出加密、不拦 16 MiB 以下的压缩炸弹（10/13），docx-revisions 只认出部分修订（5/13），Clippit、Docxodus 与 LibreOffice 要另起 .NET 或 soffice 服务；自己的实现用例全过、进程内、没有这些依赖。加适配层：docx-revisions 认不出的修订要自己解析，等于重写；服务形态的候选适配层去不掉运行时；stetdoc 加上适配层（打开包之前查加密、声明的大小与压缩比）、以 WASM 交付后用例全过（13/13），通过适配，但实测比自己的慢约 3.8 倍、常驻多约 66 倍（0.151 ms 对 0.040 ms，7.0 MB 对 105 KB），所以仍自己写'}
     note: 接受 Word 的全部修订：插入、删除、移动、格式与段落属性的修改、删除的段落标记（并段）、表格行与单元格的插入删除；正文、页眉页脚、脚注尾注与批注都处理，返回接受后的文件与接受的条数。比较时各候选接受同一批文件，读回比较
@@ -444,7 +444,7 @@ functions:
     - {name: Aspose.Words, project: 'https://www.nuget.org/packages/Aspose.Words', version: 26.11.0, lang: csharp, license: 商业许可, fit: {extras: none, released: '2026-11-10', commits: 0, license_use: none, deploy: 单独的 .NET 服务，要 .NET 运行时（本机没有装）, vulns: none}, why: 商业许可，要付费的 license key，不能放进项目，也不能当重写的蓝本；又要另起 .NET 或 JVM 服务}
   docx 合并、拆分、插入片段:
   - part: docx 合并与插入片段
-    status: 已发布
+    status: 已选定
     rewrite: {condition: flawed, why: '所有候选都有缺陷：docxcompose 只过 3/7、要 Python 运行时，Clippit、Docxodus、docx4j 与 LibreOffice 要另起 .NET、JVM 或 soffice 服务；自己的实现用例全过、进程内、没有这些依赖。加适配层补不上：docxcompose 不过的用例要从它底下的 XML 自己改写，等于重写，各候选要的运行时与服务是部署形态，适配层去不掉'}
     note: 把几份文档接在底稿后面（分页、分节或直接接）或插到标记段落的位置：关系与部件改名搬过来，样式按继承链补上已有的保留，列表编号、脚注尾注、批注、书签与图形 ID 重新编号；比较时各候选合并同一批文件，读回比较
     refs:
@@ -504,7 +504,7 @@ functions:
     - {name: Syncfusion DocIO, project: 'https://www.nuget.org/packages/Syncfusion.DocIO.Net.Core', version: 35.2.15, lang: csharp, license: 商业许可, fit: {extras: none, released: '2026-11-30', commits: 0, license_use: none, deploy: 单独的 .NET 服务，要 .NET 运行时（本机没有装）, vulns: none}, why: 商业许可，要付费的 license key，不能放进项目，也不能当重写的蓝本；又要另起 .NET 或 JVM 服务}
     - {name: Spire.Doc, project: 'https://www.nuget.org/packages/Spire.Doc', version: 14.11.5, lang: csharp, license: 商业许可, fit: {extras: none, released: '2026-11-19', commits: 0, license_use: none, deploy: 单独的 .NET 服务，要 .NET 运行时（本机没有装）, vulns: none}, why: 商业许可，要付费的 license key，不能放进项目，也不能当重写的蓝本；又要另起 .NET 或 JVM 服务}
   - part: docx 拆分
-    status: 已发布
+    status: 已选定
     no_reference: 会拆分的实现都要另起运行时：Clippit、Docxodus（WASM 与 Python 包的内核也是 .NET）与 Open-Xml-PowerTools 要 .NET，docx4j 要 JVM，LibreOffice 要 soffice 进程；Go、Rust、Python 与 JavaScript 的生态里没有会拆分的库，没有能在进程内或原生跑的参照
     rewrite: {condition: flawed, why: '所有候选都有缺陷：会拆分的 Clippit、Docxodus、Open-Xml-PowerTools、docx4j 与 LibreOffice 都要另起 .NET、JVM 或 soffice 服务，别的语言里没有会拆分的库；自己的实现用例全过、进程内、没有这些依赖。加适配层补不上：要的运行时与服务是部署形态，适配层去不掉'}
     note: 按某一级及以上的标题、手动分页符或分节把一份文档拆成几份，每份只留它用到的图片、脚注、批注与关系，最后一份保留原来的节属性；比较时各候选拆同一批文件，读回比较
@@ -552,7 +552,7 @@ functions:
     - {name: Aspose.Words, project: 'https://www.nuget.org/packages/Aspose.Words', version: 26.11.0, lang: csharp, license: 商业许可, fit: {extras: none, released: '2026-11-10', commits: 0, license_use: none, deploy: 单独的 .NET 服务，要 .NET 运行时（本机没有装）, vulns: none}, why: 商业许可，要付费的 license key，不能放进项目，也不能当重写的蓝本；又要另起 .NET 或 JVM 服务}
   vsdx（Visio）读取:
   - part: vsdx 读取
-    status: 已发布
+    status: 已选定
     rewrite: {condition: flawed, why: '所有候选都有缺陷：MisterDiagram 只过 8/12、在它过的用例上慢约 9 倍、还是 beta，vsdx 只过 3/12，vsdx-go 只过 3/12 且主要用例不对，Apache POI 要另起 JVM；自己的实现用例全过、进程内。加适配层补不上：vsdx-go 的 API 给的是 NameU 不是 Name、读出删掉的形状数据行、认不出页面属性里的背景页，vsdx 要 Python 运行时，要补都得从底下的 XML 自己解析；MisterDiagram 是预发布的 beta（v0.1.0-beta.9，不在 crates.io），它的不过只在打开包之前的检查，但补上后仍慢约 9 倍'}
     note: 页面（背景页标出）、形状的文字与形状数据（从主控形状继承、行被删除）、组合的父子关系、连接线连到哪两个形状；比较时各候选读同一批文件
     refs:
@@ -611,7 +611,7 @@ functions:
     - {name: Aspose.Diagram, project: 'https://www.nuget.org/packages/Aspose.Diagram', version: 26.11.0, lang: csharp, license: 商业许可, fit: {extras: none, released: '2026-11-11', commits: 0, license_use: none, deploy: 单独的 .NET 服务，要 .NET 运行时（本机没有装）, vulns: none}, why: 商业许可，要付费的 license key，不能放进项目，也不能当重写的蓝本；又要另起 .NET 或 JVM 服务}
   Office 文档消毒：剥离宏、外链、内嵌对象:
   - part: 消毒
-    status: 已发布
+    status: 已选定
     rewrite: {condition: flawed, why: '所有候选都有缺陷：DocBleach 已归档，oletools 只检测不改写，Dangerzone 与 petrificus-totalus 输出的是 PDF 不是 Office 文件，strypt 整份拒绝带宏或内嵌对象的文件而不是去掉后返回，商业 CDR 要把文件送出去；自己的实现用例全过、进程内，输出经 oletools 核对过。加适配层补不上：只检测、转成 PDF、整份拒绝、把文件送出去都是候选本身的做法，要得到去掉这些内容后的 Office 文件只能自己改写'}
     note: 去掉宏（VBA 工程与它的数据、Excel 4.0 宏表与自动运行的名字、功能区定制与按键、附加的模板、MACROBUTTON 字段，DDE 字段归外部引用）、外部引用（外链的工作簿与用到它的公式和名字、数据连接、外链的图片与视频、OLE 链接），内嵌对象（OLE、ActiveX 控件），可选去掉超链接；宏格式改成普通格式，返回去掉了什么。比较时各候选消毒同一批文件，读回比较
     refs:
@@ -678,7 +678,7 @@ functions:
     - {name: Votiro, project: 'https://votiro.com/', version: none, lang: c_cpp, license: 商业许可, fit: {extras: none, released: none, commits: 0, license_use: none, deploy: 商业云服务, vulns: none}, why: 商业的 CDR 服务或设备，按量付费、文件要送到它的服务里处理；不能放进项目}
   Office 文档清除隐藏信息：元数据、修订、批注、隐藏内容:
   - part: 清除隐藏信息
-    status: 已发布
+    status: 已选定
     rewrite: {condition: flawed, why: '所有候选都有缺陷：mat2 要系统的 GObject 与 Poppler 库、修订只认 w:ins 与 w:del，strypt 留着批注与修订的文字，dmeta 只清属性，LibreOffice 与 Aspose 要另起服务或付费；自己的实现用例全过、进程内，并按 mat2 的删除清单逐项核对过。加适配层补不上：mat2 要的系统库与 LibreOffice、Aspose 的服务是部署形态，适配层去不掉；mat2 与 strypt 漏掉的修订、批注要自己解析 XML 去掉，等于重写'}
     note: 清除文档属性（作者、公司、模板、编辑时长等，保留创建与修改日期）与自定义属性、PowerPoint 的标记（tags）、接受修订、删除批注与批注人、删除隐藏的文字、表、行列与幻灯片和 Word 的词汇表文档、删除演讲者备注、删除 Word 的编辑会话 ID 并打开保存时删除个人信息、删除打印机设置、Web 设置与视图属性并清空演示文稿属性、把每个 ZIP 成员的头归一（时间 1980-01-01、无注释、无扩展字段、无创建系统）；敏感度标签只在明确要求时删；可选把 w:nsid、p14:creationId 与幻灯片、母版、版式 ID 换成随机值（守住范围与先后）；返回删除了什么。内嵌图片的元数据（EXIF、XMP）等 image 的元数据清除部分发布后，用 gear.yaml 的 needs 在进程内调用，在那之前不清，也不在这里另写一套。比较时各候选处理同一批文件，读回比较
     refs:
