@@ -17,6 +17,18 @@ pub enum Part {
     Endnotes,
 }
 
+impl fmt::Display for Part {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Document => "document",
+            Self::Header => "header",
+            Self::Footer => "footer",
+            Self::Footnotes => "footnotes",
+            Self::Endnotes => "endnotes",
+        })
+    }
+}
+
 /// Where something stands in a template, counted from 1 as people do.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
@@ -56,21 +68,14 @@ pub enum Place {
 
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = |part: &Part| match part {
-            Part::Document => "document",
-            Part::Header => "header",
-            Part::Footer => "footer",
-            Part::Footnotes => "footnotes",
-            Part::Endnotes => "endnotes",
-        };
         match self {
-            Self::Paragraph { part, number } => write!(f, "{}, paragraph {number}", name(part)),
+            Self::Paragraph { part, number } => write!(f, "{part}, paragraph {number}"),
             Self::Table {
                 part,
                 table,
                 row,
                 column,
-            } => write!(f, "{}, table {table}, row {row}, cell {column}", name(part)),
+            } => write!(f, "{part}, table {table}, row {row}, cell {column}"),
             Self::Cell { sheet, row, column } => write!(f, "{sheet}!{}{row}", letters(*column)),
             Self::Margin { sheet } => write!(f, "{sheet}, header or footer"),
         }

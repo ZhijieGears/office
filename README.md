@@ -135,7 +135,7 @@ let file: Vec<u8> = table.finish()?;
 # Ok::<(), office::Error>(())
 ```
 
-`Writer::csv(out, &CsvOptions::default())?` writes the same as CSV, by the same calls: `sheet` once, whose name is not used and whose columns become the first line, then the rows. The file begins with the mark that tells Excel it is UTF-8 (`mark`). `out` is any `Write`; it is written from the beginning to the end and need not be a file. Nothing is complete before `finish()`.
+`Writer::csv(out, &CsvOptions::default())?` writes the same as CSV, by the same calls: `sheet` once, whose name is not used and whose columns become the first line, then the rows. The file begins with the mark that tells Excel it is UTF-8 (`mark`). Both give a `Writer<W>`, and `finish()` gives `out` back. `out` is any `W: Write`; it is written from the beginning to the end and need not be a file. Nothing is complete before `finish()`.
 
 | `Value` | In a workbook | In a CSV file |
 | --- | --- | --- |
@@ -229,15 +229,15 @@ order
     .set("due", Data::Value("5 March".into(), Value::Date(jiff::civil::date(2026, 3, 5))));
 ```
 
-A `Data::Value` is a text for `{{due}}` and the value, of the same `Value` as above, for `{{due.number}}`: the program writes the text in the language of its reader.
+A `Data::Value` is a text for `{{due}}` and the value, of the same `Value` as above, for `{{due.number}}`: the program writes the text in the language of its reader. In `List::push`, fields left out at the end hold nothing, and more than there are names are not taken.
 
 Keep an opened `Template` and fill it as often as you like, from several threads at once: everything that can be prepared is, and parts without a mark are copied as they are packed. `Template::size()` says how many bytes it takes, for a cache.
 
-`Template::problems()` lists all that is wrong with the marks, in the order of the file: `fault`, `mark` (as it stands there) and `place`, which `to_string()` puts in words and `Place` in numbers: `Paragraph { part, number }`, `Table { part, table, row, column }`, `Cell { sheet, row, column }` or `Margin { sheet }` (what is printed above and below); a `Part` is the `Document`, a `Header`, a `Footer`, the `Footnotes` or the `Endnotes`. A template with problems is not filled.
+`Template::problems()` lists all that is wrong with the marks, in the order of the file: `fault` (its `code()` is in the table below), `mark` (as it stands there) and `place`, which `to_string()` puts in words and `Place` in numbers: `Paragraph { part, number }`, `Table { part, table, row, column }`, `Cell { sheet, row, column }` or `Margin { sheet }` (what is printed above and below). All count from 1, only the `column` of a sheet from 0, as in `Row::get`. A `Part` is the `Document`, a `Header`, a `Footer`, the `Footnotes` or the `Endnotes`. A template with problems is not filled.
 
-`Template::fields()` gives the fields that are asked for, so that only these need be looked up: each an `Asked` with its `name` (`customer.city`; without `.number`), its `sort` (`Sort::Flag` where only `{{?}}` asks for it, `Text`, `Value`, `Picture`, `List`) and `within`, the names of the lists that are repeated around it.
+`Template::fields()` gives the fields that are asked for, so that only these need be looked up: each an `Asked` with the fields `name` (as the mark has it, `customer.city` or `item`, without `.number`), `sort` (`Sort::Flag` where only `{{?}}` asks for it, `Text`, `Value`, `Picture`, `List`) and `within`, the names of the lists that are repeated around it, the outermost first.
 
-`Template::check(&fields)` finds marks for fields that you do not have; it does not say again what `problems()` says. A field is a `Field::Text`, `Value` (a text with a value behind it), `Picture`, `Record(Fields)` or `List(Fields)`:
+`Template::check(&fields)` finds marks for fields that you do not have; it does not say again what `problems()` says, and works on a template with problems too. A field is a `Field::Text`, `Value` (a text with a value behind it), `Picture`, `Record(Fields)` or `List(Fields)`:
 
 ```rust
 use office::{Fault, Field, Fields};
@@ -271,7 +271,7 @@ What happens to the rest of a file:
 
 - **Word**: marks are found in text, tables, headers, footers, footnotes, endnotes and text boxes. A line feed in a text becomes a line break, a tab a tab; characters that XML cannot hold are left out. A picture is at most as wide as its page or table cell. Tables of contents and page numbers are renewed by Word, not here.
 - **Excel**: marks are found in cells and in what is printed above and below the pages. What is filled in is text, never a formula. When rows are repeated or left out, everything below moves, and formulas, merged cells, conditional formats, validations, links, named ranges, print areas, tables, comments, charts and pictures follow. A picture or chart over a repeated row stays once.
-- **Formulas**: a range around a repeated row grows with it. In functions that add up or count, also a single cell means all its copies: `=SUM(D5)` adds up all lines, and only the lines, even if sums of groups stand between them. Without any line they are given an empty cell, so a sum is 0; elsewhere a cell that is gone is `#REF!`, as in Excel. A formula in a repeated row means the cells of its own copy. Formulas are reckoned when the file is opened: until then they have no value, and a program that only reads values finds none.
+- **Formulas**: a range around a repeated row grows with it. In functions that add up or count, also a single cell means all its copies: `=SUM(D5)` adds up all lines, and only the lines, even if sums of groups stand between them. Without any line they are given an empty cell, the last of the column: `=SUM(D1048576)`, so a sum is 0; elsewhere a cell that is gone is `#REF!`, as in Excel. A formula in a repeated row means the cells of its own copy. Formulas are reckoned when the file is opened: until then they have no value, and a program that only reads values finds none.
 - **An Excel table** cannot be without a row: without any line, an empty one stays.
 - **Refused** when opened: files with macros (`wrong_kind`); linked files, embedded objects, data connections, and fields of Word that fetch something or start a program (`refused`). The numbers behind a chart in Word may stay embedded. The name of the Word template a document was once made from is removed.
 - A `.dotx` becomes a `.docx`, a `.xltx` a `.xlsx`: `Template::kind()` says which.
@@ -317,10 +317,10 @@ A file from outside may say anything of itself: limits count what really comes o
 
 | Limit | Usual |
 | --- | --- |
-| `Limits { rows, columns }`: rows with something in them; columns | 1048576; 16384 |
-| `Limits { cell }`: bytes of one cell | 1 MiB |
-| `Limits { texts }`: the texts a workbook keeps in one place, which stay in memory while it is read | 128 MiB |
-| `Limits { unpacked }`: all parts that are read, unpacked | 2 GiB |
+| `ReadOptions { limits: Limits { rows, columns, .. } }`: rows with something in them, the header and what is above it not counted; columns | 1048576; 16384 |
+| `cell`: bytes of one cell | 1 MiB |
+| `texts`: the texts a workbook keeps in one place, which stay in memory while it is read | 128 MiB |
+| `unpacked`: all parts that are read, unpacked | 2 GiB |
 | Parts of an archive; its size unpacked, for `kind` | 10000; 1 GiB, and 200 times its size |
 | `TemplateOptions { unpacked, repeats, output }`: a template unpacked; repeats in one filling; bytes written, unpacked | 256 MiB; 1000000; 1 GiB |
 
