@@ -363,7 +363,10 @@ impl<R: Read + Seek> Book<R> {
             return Err(self.scan.stream.damaged());
         }
         let mut wanted = false;
-        while !plain {
+        loop {
+            if plain {
+                break;
+            }
             match self.scan.next()? {
                 Token::Tag => {
                     let tag = self.scan.tag();

@@ -1,0 +1,471 @@
+//! Formulas as far as rows that move are concerned (ISO/IEC 29500-1 18.17).
+
+use crate::write::{ROWS, letters};
+use crate::xml::escape;
+
+const COLUMNS: u32 = 16_384;
+
+/// A cell, a range or whole rows, from 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Area {
+    /// The sheet as it is written, with its `!`; empty for the sheet the formula is in.
+    pub sheet: String,
+    /// Which sheet that is; none for its own.
+    pub of: Option<usize>,
+    pub rows: (u32, u32),
+    /// None for whole rows.
+    pub columns: Option<(u32, u32)>,
+    pub range: bool,
+    /// `$` before the first column and row and the last column and row.
+    pub fixed: [bool; 4],
+    /// Alone among the arguments of a function that adds up or counts.
+    pub sums: Sums,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Bit {
+    Text(String),
+    Area(Area),
+}
+
+/// What a place is to the function it is an argument of, if it stands alone there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Sums {
+    #[default]
+    No,
+    /// It adds up or counts: a cell that is repeated means all of its repetitions, and one that is gone an empty one.
+    One,
+    /// The same, and it takes as many places as there are.
+    Many,
+}
+
+const MANY: [&str; 16] = [
+    "SUM",
+    "SUBTOTAL",
+    "AGGREGATE",
+    "COUNT",
+    "COUNTA",
+    "AVERAGE",
+    "MAX",
+    "MIN",
+    "PRODUCT",
+    "SUMSQ",
+    "MEDIAN",
+    "STDEV",
+    "STDEV.S",
+    "STDEV.P",
+    "VAR.S",
+    "VAR.P",
+];
+const ONE: [&str; 4] = ["COUNTBLANK", "COUNTIF", "SUMIF", "AVERAGEIF"];
+
+fn sums(function: &str) -> Sums {
+    let among = |all: &[&str]| all.iter().any(|f| f.eq_ignore_ascii_case(function));
+    if among(&MANY) {
+        Sums::Many
+    } else if among(&ONE) {
+        Sums::One
+    } else {
+        Sums::No
+    }
+}
+
+fn word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'\\') || b >= 0x80
+}
+
+fn words(bytes: &[u8], from: usize) -> usize {
+    let rest = bytes.get(from..).unwrap_or_default();
+    from + rest.iter().take_while(|b| word(**b) || **b == b'.').count()
+}
+
+/// The end of something in quotes, where a quote is written twice.
+fn quoted(bytes: &[u8], from: usize, quote: u8) -> usize {
+    let mut at = from + 1;
+    while let Some(b) = bytes.get(at) {
+        at += 1;
+        if *b == quote {
+            if bytes.get(at) != Some(&quote) {
+                return at;
+            }
+            at += 1;
+        }
+    }
+    bytes.len()
+}
+
+fn row(bytes: &[u8], from: usize) -> Option<(u32, bool, usize)> {
+    let fixed = bytes.get(from) == Some(&b'$');
+    let from = from + usize::from(fixed);
+    let mut at = from;
+    let mut n = 0;
+    while let Some(b @ b'0'..=b'9') = bytes.get(at) {
+        n = n * 10 + u32::from(b - b'0');
+        at += 1;
+        if n > ROWS {
+            return None;
+        }
+    }
+    (n > 0).then_some((n, fixed, at))
+}
+
+fn cell(bytes: &[u8], from: usize) -> Option<(u32, u32, [bool; 2], usize)> {
+    let fixed = bytes.get(from) == Some(&b'$');
+    let mut at = from + usize::from(fixed);
+    let mut column = 0;
+    while let Some(b) = bytes.get(at).filter(|b| b.is_ascii_alphabetic()) {
+        column = column * 26 + u32::from(b.to_ascii_uppercase() - b'A') + 1;
+        at += 1;
+        if column > COLUMNS {
+            return None;
+        }
+    }
+    if column == 0 {
+        return None;
+    }
+    let (row, below, at) = row(bytes, at)?;
+    Some((column, row, [fixed, below], at))
+}
+
+fn ends(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at)
+        .is_none_or(|b| !word(*b) && !matches!(b, b'(' | b'.' | b'!' | b'['))
+}
+
+fn area(bytes: &[u8], from: usize) -> Option<(Area, usize)> {
+    let made = |rows, columns, range, fixed| Area {
+        sheet: String::new(),
+        of: None,
+        rows,
+        columns,
+        range,
+        fixed,
+        sums: Sums::No,
+    };
+    if let Some((c1, r1, [a, b], at)) = cell(bytes, from) {
+        if bytes.get(at) == Some(&b':')
+            && let Some((c2, r2, [c, d], end)) = cell(bytes, at + 1)
+            && ends(bytes, end)
+        {
+            return Some((made((r1, r2), Some((c1, c2)), true, [a, b, c, d]), end));
+        }
+        return ends(bytes, at).then(|| (made((r1, r1), Some((c1, c1)), false, [a, b, a, b]), at));
+    }
+    let (r1, a, at) = row(bytes, from)?;
+    if bytes.get(at) != Some(&b':') {
+        return None;
+    }
+    let (r2, b, end) = row(bytes, at + 1)?;
+    ends(bytes, end).then(|| (made((r1, r2), None, true, [false, a, false, b]), end))
+}
+
+impl Area {
+    /// One that stands alone, as in `ref="A1:B2"`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (area, end) = area(text.as_bytes(), 0)?;
+        (end == text.len()).then_some(area)
+    }
+
+    /// The first cell of a row.
+    pub fn cell(row: u32) -> Self {
+        Self {
+            sheet: String::new(),
+            of: None,
+            rows: (row, row),
+            columns: Some((1, 1)),
+            range: false,
+            fixed: [false; 4],
+            sums: Sums::No,
+        }
+    }
+
+    pub fn write(&self, out: &mut String) {
+        out.push_str(&self.sheet);
+        let [a, b, c, d] = self.fixed;
+        let put = |out: &mut String, column: Option<u32>, row: u32, across: bool, below: bool| {
+            let dollar = |fixed: bool| if fixed { "$" } else { "" };
+            if let Some(column) = column {
+                out.push_str(dollar(across));
+                out.push_str(&letters(column as usize - 1));
+            }
+            out.push_str(dollar(below));
+            out.push_str(&row.to_string());
+        };
+        put(out, self.columns.map(|c| c.0), self.rows.0, a, b);
+        if self.range {
+            out.push(':');
+            put(out, self.columns.map(|c| c.1), self.rows.1, c, d);
+        }
+    }
+
+    pub fn written(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out);
+        out
+    }
+
+    /// Moved as the formula of a cell is that shares it with another; false where it leaves the sheet.
+    fn shift(&mut self, down: i64, right: i64) -> bool {
+        let moved = |n: &mut u32, fixed: bool, by: i64, most: u32| {
+            if !fixed {
+                let to = i64::from(*n) + by;
+                *n = u32::try_from(to).unwrap_or(0);
+            }
+            (1..=most).contains(n)
+        };
+        let [a, b, c, d] = self.fixed;
+        let mut stays =
+            moved(&mut self.rows.0, b, down, ROWS) && moved(&mut self.rows.1, d, down, ROWS);
+        if let Some((first, last)) = &mut self.columns {
+            stays &= moved(first, a, right, COLUMNS) && moved(last, c, right, COLUMNS);
+        }
+        stays
+    }
+}
+
+/// Takes a formula apart into the places whose rows can move and what is between them. `sheet` finds a sheet by its name. Texts, names of
+/// tables, other workbooks and ranges over several sheets are left as they stand.
+pub(crate) fn parse(formula: &str, sheet: &dyn Fn(&str) -> Option<usize>) -> Vec<Bit> {
+    let bytes = formula.as_bytes();
+    let part = |from: usize, to: usize| formula.get(from..to).unwrap_or_default();
+    let mut bits: Vec<Bit> = Vec::new();
+    let mut text = String::new();
+    // The functions whose arguments we are in.
+    let mut inside: Vec<Sums> = Vec::new();
+    let mut before = "";
+    let mut other = false;
+    let mut at = 0;
+    while let Some(b) = bytes.get(at) {
+        let from = at;
+        let mut found: Option<(Area, usize)> = None;
+        match b {
+            b'"' => at = quoted(bytes, at, b'"'),
+            b'[' => {
+                let mut deep = 0;
+                while let Some(b) = bytes.get(at) {
+                    at += 1;
+                    match b {
+                        b'[' => deep += 1,
+                        b']' => deep -= 1,
+                        _ => {}
+                    }
+                    if deep == 0 {
+                        break;
+                    }
+                }
+                text.push_str(part(from, at));
+                other = true;
+                continue;
+            }
+            b'\'' => {
+                at = quoted(bytes, at, b'\'');
+                if bytes.get(at) == Some(&b'!') {
+                    let name = part(from + 1, at - 1);
+                    at += 1;
+                    let one = !other && !name.contains([':', '[', ']']);
+                    let of = sheet(&name.replace("''", "'"));
+                    found = far(bytes, from, at, of.filter(|_| one), formula);
+                    if found.is_none()
+                        && let Some((_, end)) = area(bytes, at)
+                    {
+                        at = end;
+                    }
+                }
+            }
+            b if word(*b) => {
+                at = words(bytes, at);
+                let mut one = !other;
+                if bytes.get(at) == Some(&b':') {
+                    let second = words(bytes, at + 1);
+                    if second > at + 1 && bytes.get(second) == Some(&b'!') {
+                        (at, one) = (second, false);
+                    }
+                }
+                if bytes.get(at) == Some(&b'!') {
+                    let of = sheet(part(from, at));
+                    at += 1;
+                    found = far(bytes, from, at, of.filter(|_| one), formula);
+                    if found.is_none()
+                        && let Some((_, end)) = area(bytes, at)
+                    {
+                        at = end;
+                    }
+                } else if !other && let Some(own) = area(bytes, from) {
+                    found = Some(own);
+                } else {
+                    before = part(from, at);
+                }
+            }
+            b'(' => {
+                at += 1;
+                inside.push(sums(before));
+            }
+            b')' => {
+                at += 1;
+                inside.pop();
+            }
+            _ => {
+                at += 1;
+                while !formula.is_char_boundary(at) {
+                    at += 1;
+                }
+            }
+        }
+        other = false;
+        if !bytes.get(from).is_some_and(|b| word(*b)) {
+            before = "";
+        }
+        match found {
+            Some((mut area, end)) => {
+                // Only where it stands alone: `SUM(D5*2)` is about one cell.
+                let last = text.trim_end().as_bytes().last().copied();
+                let next = part(end, bytes.len())
+                    .trim_start()
+                    .as_bytes()
+                    .first()
+                    .copied();
+                if matches!(last, Some(b'(' | b',')) && matches!(next, Some(b')' | b',')) {
+                    area.sums = inside.last().copied().unwrap_or_default();
+                }
+                if !text.is_empty() {
+                    bits.push(Bit::Text(std::mem::take(&mut text)));
+                }
+                bits.push(Bit::Area(area));
+                at = end;
+            }
+            None => text.push_str(part(from, at)),
+        }
+    }
+    if !text.is_empty() {
+        bits.push(Bit::Text(text));
+    }
+    bits
+}
+
+/// A place in a sheet that is named before it.
+fn far(
+    bytes: &[u8],
+    from: usize,
+    at: usize,
+    of: Option<usize>,
+    formula: &str,
+) -> Option<(Area, usize)> {
+    let of = of?;
+    let (mut area, end) = area(bytes, at)?;
+    area.sheet = formula.get(from..at)?.to_owned();
+    area.of = Some(of);
+    Some((area, end))
+}
+
+/// The formula of a cell that shares it with one above or left of it.
+pub(crate) fn shared(bits: &[Bit], down: i64, right: i64) -> Vec<Bit> {
+    bits.iter()
+        .map(|bit| match bit {
+            Bit::Text(_) => bit.clone(),
+            Bit::Area(area) => {
+                let mut moved = area.clone();
+                if moved.shift(down, right) {
+                    Bit::Area(moved)
+                } else {
+                    Bit::Text(format!("{}#REF!", area.sheet))
+                }
+            }
+        })
+        .collect()
+}
+
+/// Makes texts of all places that stay where they are, and puts texts together, ready for XML.
+pub(crate) fn settle(bits: Vec<Bit>, moves: &dyn Fn(&Area) -> bool) -> Vec<Bit> {
+    let mut out: Vec<Bit> = Vec::new();
+    for bit in bits {
+        let text = match bit {
+            Bit::Area(area) if moves(&area) => {
+                out.push(Bit::Area(area));
+                continue;
+            }
+            Bit::Area(area) => area.written(),
+            Bit::Text(text) => {
+                let mut bytes = Vec::new();
+                escape(&text, &mut bytes);
+                String::from_utf8(bytes).unwrap_or(text)
+            }
+        };
+        if let Some(Bit::Text(last)) = out.last_mut() {
+            last.push_str(&text);
+        } else {
+            out.push(Bit::Text(text));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sheets(name: &str) -> Option<usize> {
+        ["data", "my sheet"]
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case(name))
+    }
+
+    fn say(formula: &str) -> String {
+        parse(formula, &sheets)
+            .iter()
+            .map(|b| match b {
+                Bit::Text(s) => s.clone(),
+                Bit::Area(a) => {
+                    let of = a.of.map_or(String::new(), |n| format!("{n}:"));
+                    let sums = match a.sums {
+                        Sums::No => "",
+                        Sums::One => "?",
+                        Sums::Many => "+",
+                    };
+                    format!("<{of}{}{sums}>", a.written())
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn places_are_found_in_formulas() {
+        for (formula, is) in [
+            ("A1+$B$2*c3", "<A1>+<$B$2>*<C3>"),
+            ("SUM(D5:D5, E1)", "SUM(<D5:D5+>, <E1+>)"),
+            ("SUM(D5*2)+IF(D5>1,D6,0)", "SUM(<D5>*2)+IF(<D5>>1,<D6>,0)"),
+            ("SUM(IF(A1,B1))", "SUM(IF(<A1>,<B1>))"),
+            ("COUNTIF(A1:A2,B1)", "COUNTIF(<A1:A2?>,<B1?>)"),
+            (
+                "Data!A1&'My Sheet'!$1:$3",
+                "<0:Data!A1>&<1:'My Sheet'!$1:$3>",
+            ),
+            ("Other!A1+'It''s'!B2", "Other!A1+'It''s'!B2"),
+            ("[1]Data!A1+Data:Other!A1", "[1]Data!A1+Data:Other!A1"),
+            (
+                "Table1[[#Totals],[A1]]+LOG10(2)",
+                "Table1[[#Totals],[A1]]+LOG10(2)",
+            ),
+            ("\"A1 \"\"B2\"&A1", "\"A1 \"\"B2\"&<A1>"),
+            ("A:A+XFE1+A1048577+R1C1+A1.b", "A:A+XFE1+A1048577+R1C1+A1.b"),
+            ("金额A1+单价!B1", "金额A1+单价!B1"),
+        ] {
+            assert_eq!(say(formula), is, "{formula}");
+        }
+    }
+
+    #[test]
+    fn a_shared_formula_moves_with_its_cell() {
+        let bits = shared(&parse("A1+$B$2+C$3+$D4", &sheets), 2, 1);
+        let area = |a: &Area| a.rows.0 > 5;
+        assert_eq!(
+            settle(bits, &|_| false),
+            [Bit::Text("B3+$B$2+D$3+$D6".into())]
+        );
+        let bits = shared(&parse("A1&\"<\"", &sheets), 0, -1);
+        assert_eq!(
+            settle(bits, &area),
+            [Bit::Text("#REF!&amp;&quot;&lt;&quot;".into())]
+        );
+    }
+}

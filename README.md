@@ -117,7 +117,7 @@ People write marks into their own file. A mark may be formatted like any text: w
 | Mark | What it does |
 | --- | --- |
 | `{{customer}}` | The text of the field. `{{customer.city}}` is a field of a record |
-| `{{total.number}}` | In Excel, alone in its cell: the value itself, a number or a day that formulas can use. It looks as the cell is formatted |
+| `{{total.number}}` | In Excel, alone in its cell: the value itself, a number or a day that formulas can use. It looks as the cell is formatted; a day in a cell without a format gets the short one of the reader's country. If `total` is a record with a field `number`, that field is meant |
 | `{{#lines}}` … `{{/lines}}` | Repeats what is between, once for each row of the list |
 | `{{?note}}` … `{{/note}}` | Keeps what is between only if the field has something in it |
 | `{{^note}}` … `{{/note}}` | Keeps it only if it has nothing |
@@ -130,10 +130,12 @@ What is repeated or kept depends on where the two marks stand:
 | In one paragraph, or one cell of a sheet | The text |
 | In different cells of one table row or sheet row | The whole row |
 | In different rows of one table or sheet | These rows, whole |
-| In different paragraphs of one text or cell | The paragraphs and tables from one to the other; a paragraph that holds only the mark goes away |
+| In different paragraphs of one text or cell | The paragraphs and tables from one to the other, whole |
 | Anywhere else | A problem: `crossed` |
 
-A name is looked for in the innermost list first, then outwards. A field has nothing in it if it is not there, is empty, or is a list without rows. Colons, slashes, question marks and hashes of Chinese keyboards (`：` `／` `？` `＃`) count as well. `Words` replaces `image` and `number` by words of another language.
+A row or a paragraph that holds only such a mark goes away, so marks may stand on lines of their own.
+
+A name is looked for in the innermost list first, then outwards. A field has nothing in it if it is not there, is empty, is a list without rows, or its value is `Value::Bool(false)`. Colons, slashes, question marks and hashes of Chinese keyboards (`：` `／` `？` `＃`) count as well. `Words` replaces `image` and `number` by words of another language.
 
 ```rust
 use office::{Data, List, Record, Template, TemplateOptions, Value};
@@ -160,14 +162,31 @@ let filled: Vec<u8> = template.fill(&order, Vec::new())?;
 
 Keep an opened `Template` and fill it as often as you like, from several threads at once: everything that can be prepared is, and parts without a mark are copied as they are packed. `Template::size()` says how many bytes it takes, for a cache.
 
-`Template::problems()` lists all that is wrong with the marks, each with its place; a template with problems is not filled. `Template::check(&fields)` finds marks for fields that you do not have:
+`Template::problems()` lists all that is wrong with the marks, each with its place; a template with problems is not filled. `Template::fields()` gives the names that are asked for, so that only these need be looked up. `Template::check(&fields)` finds marks for fields that you do not have:
+
+```rust
+use office::{Fault, Field, Fields};
+
+# let mut book = office::Writer::workbook(Vec::new(), &Default::default())?;
+# book.sheet("S", vec![office::Column::new("{{custmer}}"), office::Column::new("{{item}}")])?;
+# let template = office::Template::open(&book.finish()?, &Default::default())?;
+let fields = Fields::new()
+    .with("customer", Field::Text)
+    .with("lines", Field::List(Fields::new().with("item", Field::Text).with("price", Field::Value)));
+let problems = template.check(&fields);
+assert_eq!(problems[0].fault, Fault::Unknown);
+assert_eq!(problems[0].to_string(), "unknown: {{custmer}} in S!A1");
+assert_eq!(problems[1].fault, Fault::Outside);
+# Ok::<(), office::Error>(())
+```
 
 | Problem | Meaning |
 | --- | --- |
 | `unfinished` | `{{` without `}}`, or a mark that is none |
 | `not_closed`, `not_opened` | A `{{#…}}`, `{{?…}}` or `{{^…}}` without its end, or an end without its beginning |
 | `crossed` | The two marks stand where nothing whole is between them |
-| `misplaced` | A mark that cannot stand there: `.number` in Word or beside other text, a picture in the middle of other text in Excel |
+| `too_deep` | Sections in sections, more than 32 deep |
+| `misplaced` | A mark that cannot stand there: in a formula, a picture beside other text in Excel, anything in the header of an Excel table, a section around a whole Excel table; by `check` also `.number` in Word or beside other text |
 | `revision`, `comment` | Changes nobody accepted yet, or a comment: they would end up in the filled file |
 | `unknown` | `check`: no such field |
 | `outside` | `check`: a field of a list, outside its `{{#…}}` |
@@ -175,9 +194,13 @@ Keep an opened `Template` and fill it as often as you like, from several threads
 
 What happens to the rest of a file:
 
-- **Word**: text, tables, headers, footers, footnotes, text boxes. A line feed in a text becomes a line break, a tab a tab.
-- **Excel**: what is filled in is text, never a formula. When rows are repeated or left out, everything below moves, and formulas, merged cells, conditional formats, validations, links, named ranges, print areas, tables, comments, pictures and charts follow. A range around a repeated row grows with it, so `=SUM(D5:D5)` adds up all lines. Formulas are reckoned when the file is opened: until then they have no value.
-- **Refused** when opened: files with macros (`wrong_kind`), with linked files or embedded objects (`refused`). The name of the Word template a document was once made from is removed.
+- **Word**: marks are found in text, tables, headers, footers, footnotes, endnotes and text boxes. A line feed in a text becomes a line break, a tab a tab; characters that XML cannot hold are left out. A picture is at most as wide as its page or table cell. Tables of contents and page numbers are renewed by Word, not here.
+- **Excel**: marks are found in cells and in what is printed above and below the pages. What is filled in is text, never a formula. When rows are repeated or left out, everything below moves, and formulas, merged cells, conditional formats, validations, links, named ranges, print areas, tables, comments, charts and pictures follow. A picture or chart over a repeated row stays once.
+- **Formulas**: a range around a repeated row grows with it. In functions that add up or count, also a single cell means all its copies: `=SUM(D5)` adds up all lines, and only the lines, even if sums of groups stand between them. Without any line they are given an empty cell, so a sum is 0; elsewhere a cell that is gone is `#REF!`, as in Excel. A formula in a repeated row means the cells of its own copy. Formulas are reckoned when the file is opened: until then they have no value, and a program that only reads values finds none.
+- **An Excel table** cannot be without a row: without any line, an empty one stays.
+- **Refused** when opened: files with macros (`wrong_kind`); linked files, embedded objects, data connections, and fields of Word that fetch something or start a program (`refused`). The numbers behind a chart in Word may stay embedded. The name of the Word template a document was once made from is removed.
+- A `.dotx` becomes a `.docx`, a `.xltx` a `.xlsx`: `Template::kind()` says which.
+- The way up that a camera notes in a JPEG is not looked at.
 
 ## Tell what a file is
 
@@ -208,7 +231,7 @@ Word, Excel and PowerPoint in all their forms, with macros even if the file call
 | `no_sheet`, `no_header` | No sheet of that name or number; no row that could be the header | Show `sheets()` |
 | `bad_name` | A name no sheet can have, or one there is already | Choose another |
 | `bad_value` | A value that cannot be written; with row, column and why: `number`, `currency`, `long`, `character`, `columns` | Fix the value |
-| `refused` | A template with linked files or embedded objects; with the part | Ask for a file without |
+| `refused` | A template that brings in something from outside; with the part | Ask for a file without |
 | `bad_template` | `fill` on a template with problems; with the first | Show `problems()` |
 | `bad_data` | What is filled in does not fit its mark: a picture that is none, a list as text; with the mark | Fix the data |
 
@@ -223,9 +246,9 @@ A file from outside may say anything of itself: limits count what really comes o
 | The texts a workbook keeps in one place, which stay in memory while it is read | 128 MiB |
 | All parts that are read, unpacked | 2 GiB |
 | Parts of an archive; its size unpacked, for `kind` | 10000; 1 GiB, and 200 times its size |
-| A template unpacked; repeats in one filling | 256 MiB; 1000000 |
+| A template unpacked; repeats in one filling; bytes written, unpacked | 256 MiB; 1000000; 1 GiB |
 
-Measured on one core of a laptop (Ryzen 5 5500U class, 100000 rows of 10 columns: 4 texts, 4 amounts, a day, a yes or no):
+Measured on one core of a laptop (Intel Core i5-12450H, 100000 rows of 10 columns: 4 texts, 4 amounts, a day, a yes or no):
 
 | | Time | Memory at most |
 | --- | --- | --- |
@@ -233,6 +256,9 @@ Measured on one core of a laptop (Ryzen 5 5500U class, 100000 rows of 10 columns
 | Write `.xlsx` | 0.19 s | 5 MB |
 | Read `.csv`, 15 MB | 0.02 s | 4 MB |
 | Write `.csv` | 0.05 s | 4 MB |
+| Open a template of two sheets or two pages | 0.0005 s | about its size |
+| Fill in a Word quote of 5 lines; of 5000 lines | 0.001 s; 0.011 s | 1 MB, and the data |
+| Fill in an Excel sheet with 100000 lines of 6 cells | 0.26 s | 1 MB, and the data |
 
 ## Why not other libraries
 
@@ -242,7 +268,11 @@ Measured on one core of a laptop (Ryzen 5 5500U class, 100000 rows of 10 columns
 | Writing `.xlsx` | rust_xlsxwriter 0.107 | Three times slower with constant memory; needs temporary files and all sheets until the end |
 | CSV | csv 1.4 | As fast; finds out neither encoding nor delimiter, counts no rows people would count |
 | Encodings | chardetng 1.0, encoding_rs 0.8 | Used |
-| Templates | docx-template, docxide-template, docx-rs and others | None repeats rows, keeps parts by a condition and joins marks that Word tore apart; none exists for Excel |
+| Word templates | docx-templating 1.0, docx-templater 0.1 | Good at text and rows; no pictures |
+| | docx-handlebars 0.3 | People must type a program (Handlebars) into their file; no bound on what a file unpacks to |
+| | docxtpl-rs 1.3, docxtplrs 0.3 | LGPL; the marks are a programming language (Jinja) |
+| Excel templates | xlsx-handlebars 0.2, doc-template-engine 0.1 | When rows are repeated, conditional formats and validations stay behind |
+| | bloomcast-core 0.1 alpha | No pictures in sheets yet |
 
 ## Licence
 

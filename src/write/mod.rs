@@ -3,6 +3,8 @@
 mod book;
 mod csv;
 
+pub(crate) use book::{ROWS, TEXT, characters, letters};
+
 use std::io::Write;
 
 use jiff::SignedDuration;
@@ -165,6 +167,10 @@ impl Default for CsvOptions {
     }
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "there is one of them for a whole file"
+)]
 enum Body<W: Write> {
     Book(book::Book<W>),
     Lines(csv::Lines<W>),

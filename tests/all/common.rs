@@ -105,3 +105,36 @@ pub fn bare() -> ReadOptions {
         ..ReadOptions::default()
     }
 }
+
+/// A part of a file that was made, as text.
+pub fn part(file: &[u8], name: &str) -> String {
+    let u32_at = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+    let u16_at = |at: usize| u16::from_le_bytes(file[at..at + 2].try_into().unwrap()) as usize;
+    let end = file.len() - 22;
+    let mut at = u32_at(end + 16);
+    while at < end {
+        let len = u16_at(at + 28);
+        if &file[at + 46..at + 46 + len] == name.as_bytes() {
+            let head = u32_at(at + 42);
+            let from = head + 30 + u16_at(head + 26) + u16_at(head + 28);
+            let packed = &file[from..from + u32_at(at + 20)];
+            if u16_at(at + 10) == 0 {
+                return String::from_utf8(packed.to_vec()).unwrap();
+            }
+            let mut out = Vec::with_capacity(u32_at(at + 24) + 1);
+            flate2::Decompress::new(false)
+                .decompress_vec(packed, &mut out, flate2::FlushDecompress::Finish)
+                .unwrap();
+            return String::from_utf8(out).unwrap();
+        }
+        at += 46 + len + u16_at(at + 30) + u16_at(at + 32);
+    }
+    panic!("no part {name}");
+}
+
+pub fn has(file: &[u8], name: &str) -> bool {
+    let name = [&[0, 0, 0, 0], name.as_bytes()].concat();
+    let end = file.len() - 22;
+    let at = u32::from_le_bytes(file[end + 16..end + 20].try_into().unwrap()) as usize;
+    file[at..].windows(name.len()).any(|w| w[4..] == name[4..])
+}

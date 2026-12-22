@@ -208,10 +208,6 @@ impl<R: Read + Seek> Stream<R> {
         }
     }
 
-    pub fn file(&mut self) -> &mut R {
-        &mut self.file
-    }
-
     pub fn into_file(self) -> R {
         self.file
     }
@@ -464,9 +460,10 @@ impl<W: Write> Writer<W> {
             bytes = bytes.get(used..).unwrap_or_default();
             self.out.write_all(&self.buffer)?;
             self.at += self.buffer.len() as u64;
-            let ended = match flush {
-                FlushCompress::Finish => matches!(status, Status::StreamEnd),
-                _ => bytes.is_empty() && self.buffer.len() < self.buffer.capacity(),
+            let ended = if matches!(flush, FlushCompress::Finish) {
+                matches!(status, Status::StreamEnd)
+            } else {
+                bytes.is_empty() && self.buffer.len() < self.buffer.capacity()
             };
             if ended {
                 return Ok(());

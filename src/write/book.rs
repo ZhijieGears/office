@@ -12,7 +12,7 @@ use crate::zip;
 /// The size of a sheet (ISO/IEC 29500-1 18.3.1.73 and 18.3.1.4).
 pub(crate) const ROWS: u32 = 1_048_576;
 pub(crate) const COLUMNS: usize = 16_384;
-const TEXT: usize = 32_767;
+pub(crate) const TEXT: usize = 32_767;
 const LINKS: usize = 65_530;
 /// Rows looked at for how wide the columns are, and the bytes they may have.
 const LOOKED_AT: u32 = 1000;

@@ -15,7 +15,9 @@ pub enum Limit {
     Rows,
     /// Columns.
     Columns,
-    /// What is written: rows of a sheet, or bytes of a part.
+    /// Repeated rows, paragraphs and texts of one filling.
+    Repeats,
+    /// Bytes that are written.
     Output,
 }
 
@@ -29,6 +31,7 @@ impl Limit {
             Self::Cell => "cell",
             Self::Rows => "rows",
             Self::Columns => "columns",
+            Self::Repeats => "repeats",
             Self::Output => "output",
         }
     }
@@ -103,6 +106,18 @@ pub enum Error {
         /// What is wrong with it.
         wrong: Wrong,
     },
+    /// A template with linked files or embedded objects, or a field that fetches something.
+    Refused {
+        /// Name of the part.
+        part: String,
+    },
+    /// Something is wrong with the marks of a template; this is the first.
+    Template(Box<crate::Problem>),
+    /// What was given for a mark does not fit it.
+    Data {
+        /// The mark as it stands in the template.
+        mark: String,
+    },
 }
 
 impl Error {
@@ -126,6 +141,9 @@ impl Error {
             Self::Header => "no_header",
             Self::Name(_) => "bad_name",
             Self::Value { .. } => "bad_value",
+            Self::Refused { .. } => "refused",
+            Self::Template(_) => "bad_template",
+            Self::Data { .. } => "bad_data",
         }
     }
 }
@@ -137,9 +155,12 @@ impl fmt::Display for Error {
             Self::Io(e) => write!(f, ": {e}"),
             Self::Kind(kind) => write!(f, ": {kind:?}"),
             Self::Damaged { part } if part.is_empty() => Ok(()),
-            Self::Damaged { part: what } | Self::Encoding(what) | Self::Name(what) => {
-                write!(f, ": {what}")
-            }
+            Self::Damaged { part: what }
+            | Self::Refused { part: what }
+            | Self::Data { mark: what }
+            | Self::Encoding(what)
+            | Self::Name(what) => write!(f, ": {what}"),
+            Self::Template(problem) => write!(f, ": {problem}"),
             Self::TooLarge(limit) => write!(f, ": {}", limit.code()),
             Self::Text { line } | Self::Quote { line } => write!(f, ": line {line}"),
             Self::Sheet | Self::Header => Ok(()),

@@ -315,11 +315,13 @@ fn compound<R: Read + Seek>(file: &mut R, head: &[u8]) -> Result<Kind, Error> {
     let mut at = word(48);
     let mut entries: Vec<(String, [u32; 3])> = Vec::new();
     for _ in 0..64 {
-        for entry in read(file, at)?.chunks_exact(128) {
+        for entry in read(file, at)?.as_chunks::<128>().0 {
             let name = entry
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .take(32)
-                .map(|c| c.try_into().map_or(0, u16::from_le_bytes))
+                .map(|c| u16::from_le_bytes(*c))
                 .take_while(|c| *c != 0)
                 .map(|c| char::from_u32(u32::from(c)).unwrap_or('?'))
                 .collect();

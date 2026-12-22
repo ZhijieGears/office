@@ -120,7 +120,7 @@ fn a_file_that_is_broken_says_where() {
         read(text, &options).unwrap().last().unwrap(),
         "4001: 'a | '\u{FFFD}"
     );
-    let open = "a\nb,\"c\nd\n".repeat(1);
+    let open = "a\nb,\"c\nd\n";
     assert_eq!(
         read(open.into(), &bare()).unwrap_err(),
         "open_quote: line 2"

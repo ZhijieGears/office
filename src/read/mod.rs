@@ -4,6 +4,8 @@ mod book;
 mod csv;
 mod detect;
 
+pub(crate) use book::letters;
+
 use std::borrow::Cow;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -318,6 +320,10 @@ impl<'a> Row<'a> {
 }
 
 #[derive(Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "there is one of them for a whole file"
+)]
 enum Body<R> {
     Book(book::Book<R>),
     Lines(csv::Lines<R>),
