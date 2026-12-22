@@ -1,0 +1,40 @@
+[package]
+name = "office"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+description = "Excel and CSV tables read and written as streams, Office files told apart by what is in them, Word and Excel templates filled in"
+repository = "https://github.com/ZhijieGears/office"
+publish = false
+
+[dependencies]
+chardetng = "1.0"
+crc32fast = "1.5"
+encoding_rs = "0.8.44"
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+memchr = "2.8"
+
+[dev-dependencies]
+serde_json = "1.0"
+
+[[test]]
+name = "all"
+path = "tests/all/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+expect_used = "warn"
+panic = "warn"
+unwrap_used = "warn"
+indexing_slicing = "warn"
+wildcard_enum_match_arm = "warn"
+allow_attributes_without_reason = "warn"
+
+[profile.release]
+debug = "line-tables-only"

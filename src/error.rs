@@ -1,0 +1,167 @@
+use std::fmt;
+
+/// Which bound was passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Limit {
+    /// Parts in the archive a file is.
+    Parts,
+    /// Bytes the parts have once unpacked, together.
+    Unpacked,
+    /// Bytes of the texts a workbook keeps in one place.
+    Texts,
+    /// Bytes of one cell.
+    Cell,
+    /// Rows that have something in them.
+    Rows,
+    /// Columns.
+    Columns,
+    /// What is written: rows of a sheet, or bytes of a part.
+    Output,
+}
+
+impl Limit {
+    /// Its name in small letters.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Parts => "parts",
+            Self::Unpacked => "unpacked",
+            Self::Texts => "texts",
+            Self::Cell => "cell",
+            Self::Rows => "rows",
+            Self::Columns => "columns",
+            Self::Output => "output",
+        }
+    }
+}
+
+/// What is wrong with a value that was to be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Wrong {
+    /// The text of a number is not one: digits, at most one point, at most a minus before them.
+    Number,
+    /// A currency is three capital letters.
+    Currency,
+    /// More than the 32767 characters a cell of a workbook holds.
+    Long,
+    /// The encoding asked for has no such character.
+    Character,
+    /// More values than columns.
+    Columns,
+}
+
+impl Wrong {
+    /// Its name in small letters.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::Currency => "currency",
+            Self::Long => "long",
+            Self::Character => "character",
+            Self::Columns => "columns",
+        }
+    }
+}
+
+/// Why something could not be done. [`Error::code`] is what programs go by.
+#[derive(Debug)]
+pub enum Error {
+    /// Reading or writing the bytes themselves went wrong.
+    Io(std::io::Error),
+    /// The file is whole, but of a kind that is not read here.
+    Kind(crate::Kind),
+    /// The file is cut off, changed or was never what it says; `part` is the part of the archive, empty for the archive itself.
+    Damaged {
+        /// Name of the part.
+        part: String,
+    },
+    /// More than was allowed.
+    TooLarge(Limit),
+    /// A text file has bytes that are nothing in its encoding.
+    Text {
+        /// Line of the file, from 1.
+        line: u64,
+    },
+    /// A quote that is never closed.
+    Quote {
+        /// Line of the file where it opens, from 1.
+        line: u64,
+    },
+    /// No encoding is called that.
+    Encoding(String),
+    /// There is no such sheet, or none at all.
+    Sheet,
+    /// The table has no row of names.
+    Header,
+    /// A name no sheet can have, or one there is already.
+    Name(String),
+    /// A value that cannot be written.
+    Value {
+        /// Row in the sheet or file, from 1.
+        row: u64,
+        /// Column, from 0.
+        column: usize,
+        /// What is wrong with it.
+        wrong: Wrong,
+    },
+}
+
+impl Error {
+    pub(crate) fn damaged(part: &str) -> Self {
+        Self::Damaged {
+            part: part.to_owned(),
+        }
+    }
+
+    /// What it is called: never changes once published.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Io(_) => "io",
+            Self::Kind(_) => "wrong_kind",
+            Self::Damaged { .. } => "damaged",
+            Self::TooLarge(_) => "too_large",
+            Self::Text { .. } => "bad_text",
+            Self::Quote { .. } => "open_quote",
+            Self::Encoding(_) => "unknown_encoding",
+            Self::Sheet => "no_sheet",
+            Self::Header => "no_header",
+            Self::Name(_) => "bad_name",
+            Self::Value { .. } => "bad_value",
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())?;
+        match self {
+            Self::Io(e) => write!(f, ": {e}"),
+            Self::Kind(kind) => write!(f, ": {kind:?}"),
+            Self::Damaged { part } if part.is_empty() => Ok(()),
+            Self::Damaged { part: what } | Self::Encoding(what) | Self::Name(what) => {
+                write!(f, ": {what}")
+            }
+            Self::TooLarge(limit) => write!(f, ": {}", limit.code()),
+            Self::Text { line } | Self::Quote { line } => write!(f, ": line {line}"),
+            Self::Sheet | Self::Header => Ok(()),
+            Self::Value { row, column, wrong } => {
+                write!(f, ": {} in row {row}, column {column}", wrong.code())
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        if let Self::Io(e) = self {
+            Some(e)
+        } else {
+            None
+        }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}

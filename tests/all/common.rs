@@ -1,0 +1,107 @@
+use std::io::Cursor;
+
+use office::{Cell, Error, ReadOptions, Reader};
+
+/// An archive of parts that are not packed.
+pub fn zip(parts: &[(&str, &[u8])]) -> Vec<u8> {
+    let (mut out, mut directory) = (Vec::new(), Vec::new());
+    for (name, bytes) in parts {
+        let at = out.len() as u32;
+        let mut common = Vec::new();
+        common.extend(20_u16.to_le_bytes());
+        common.extend([0; 8]);
+        common.extend(crc32fast::hash(bytes).to_le_bytes());
+        common.extend((bytes.len() as u32).to_le_bytes());
+        common.extend((bytes.len() as u32).to_le_bytes());
+        common.extend((name.len() as u16).to_le_bytes());
+        common.extend([0; 2]);
+        out.extend(b"PK\x03\x04");
+        out.extend(&common);
+        out.extend(name.as_bytes());
+        out.extend(*bytes);
+        directory.extend(b"PK\x01\x02\x14\x00");
+        directory.extend(&common);
+        directory.extend([0; 10]);
+        directory.extend(at.to_le_bytes());
+        directory.extend(name.as_bytes());
+    }
+    let at = out.len() as u32;
+    let count = (parts.len() as u16).to_le_bytes();
+    out.extend(&directory);
+    out.extend(b"PK\x05\x06\0\0\0\0");
+    out.extend(count);
+    out.extend(count);
+    out.extend((directory.len() as u32).to_le_bytes());
+    out.extend(at.to_le_bytes());
+    out.extend([0; 2]);
+    out
+}
+
+pub const TYPES: &str = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#;
+pub const ROOT: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+const BOOK: &str = r#"<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:q="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><x:sheets><x:sheet name="S" sheetId="1" q:id="a"/></x:sheets></x:workbook>"#;
+const RELATIONS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/s.xml"/><Relationship Id="b" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="t.xml"/></Relationships>"#;
+
+/// A workbook of one sheet, by what is in its `sheetData` and in its shared strings.
+pub fn book(rows: &str, texts: &str) -> Vec<u8> {
+    let sheet = format!("<worksheet><sheetData>{rows}</sheetData></worksheet>");
+    let texts = format!("<sst>{texts}</sst>");
+    zip(&[
+        ("[Content_Types].xml", TYPES.as_bytes()),
+        ("_rels/.rels", ROOT.as_bytes()),
+        ("xl/workbook.xml", BOOK.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", RELATIONS.as_bytes()),
+        ("xl/s.xml", sheet.as_bytes()),
+        ("xl/t.xml", texts.as_bytes()),
+    ])
+}
+
+pub fn data(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+pub fn open(file: Vec<u8>, options: &ReadOptions) -> Result<Reader<Cursor<Vec<u8>>>, Error> {
+    Reader::open(Cursor::new(file), options)
+}
+
+/// A cell with what it is.
+pub fn say(cell: Cell<'_>) -> String {
+    let text = cell.text();
+    match cell {
+        Cell::Empty => "-".to_owned(),
+        Cell::Text(_) => format!("'{text}"),
+        Cell::Error(_) => format!("!{text}"),
+        Cell::Number(_)
+        | Cell::Bool(_)
+        | Cell::Date(_)
+        | Cell::DateTime(_)
+        | Cell::Time(_)
+        | Cell::Duration(_) => text.into_owned(),
+    }
+}
+
+/// The rows left, each as `number: cell | cell`.
+pub fn rows(reader: &mut Reader<Cursor<Vec<u8>>>) -> Result<Vec<String>, Error> {
+    let mut all = Vec::new();
+    while let Some(row) = reader.next()? {
+        let cells: Vec<String> = row.iter().map(say).collect();
+        all.push(format!("{}: {}", row.number(), cells.join(" | ")));
+    }
+    Ok(all)
+}
+
+/// All rows of a file, or the code of what is wrong.
+pub fn read(file: Vec<u8>, options: &ReadOptions) -> Result<Vec<String>, String> {
+    open(file, options)
+        .and_then(|mut r| rows(&mut r))
+        .map_err(|e| e.to_string())
+}
+
+/// Every row is one.
+pub fn bare() -> ReadOptions {
+    ReadOptions {
+        header: office::Header::None,
+        ..ReadOptions::default()
+    }
+}

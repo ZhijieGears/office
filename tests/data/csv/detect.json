@@ -1,0 +1,1168 @@
+[
+ {
+  "file": "detect-00.csv",
+  "note": "en/fr/de/es in windows-1252, delimiter \",\"",
+  "encoding": "windows-1252",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "Name",
+    "Stadt",
+    "Produkt",
+    "Bemerkung",
+    "2024"
+   ],
+   [
+    "1001",
+    "François Dupré",
+    "Besançon",
+    "Crème brûlée",
+    "Livré à l'entrepôt numéro 3",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Jürgen Müller",
+    "München",
+    "Käsespätzle",
+    "Größe passt, Lieferung pünktlich",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "José Muñoz",
+    "Logroño",
+    "Piña colada",
+    "Pagó con tarjeta; envío mañana",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "Søren Ærø",
+    "Århus",
+    "Smørrebrød",
+    "Leveret før tiden",
+    "2024-03-04"
+   ],
+   [
+    "1005",
+    "Zoë Brontë",
+    "Reykjavík",
+    "Café au lait",
+    "Réservé pour l'été",
+    "2024-03-05"
+   ]
+  ]
+ },
+ {
+  "file": "detect-01.csv",
+  "note": "pl/cs in windows-1250, delimiter \";\"",
+  "encoding": "windows-1250",
+  "delimiter": ";",
+  "rows": [
+   [
+    "ID",
+    "Nazwisko",
+    "Miasto",
+    "Towar",
+    "Uwagi",
+    "2024"
+   ],
+   [
+    "1001",
+    "Łukasz Wójcik",
+    "Łódź",
+    "Żółte jabłka",
+    "Dostawa w środę, płatność gotówką",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Małgorzata Kowalczyk",
+    "Kraków",
+    "Świeże śledzie",
+    "Zamówienie potwierdzone przez księgową",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Jiří Novák",
+    "Plzeň",
+    "Pšeničná mouka",
+    "Účet zaplacen, zboží převezme řidič",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "Zdeněk Dvořák",
+    "České Budějovice",
+    "Žluté švestky",
+    "Dodání příští čtvrtek",
+    "2024-03-04"
+   ]
+  ]
+ },
+ {
+  "file": "detect-02.csv",
+  "note": "pl in iso-8859-2, delimiter \"\\t\"",
+  "encoding": "ISO-8859-2",
+  "delimiter": "\t",
+  "rows": [
+   [
+    "ID",
+    "Nazwisko",
+    "Miasto",
+    "Uwagi",
+    "2024"
+   ],
+   [
+    "1001",
+    "Łukasz Wójcik",
+    "Łódź",
+    "Dostawa w środę, płatność gotówką",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Agnieszka Ślęzak",
+    "Gdańsk",
+    "Ściągnięto należność za październik",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Bożena Jaśkiewicz",
+    "Świnoujście",
+    "Źle zaksięgowana faktura, prośba o korektę",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-03.csv",
+  "note": "ru in windows-1251, delimiter \"|\"",
+  "encoding": "windows-1251",
+  "delimiter": "|",
+  "rows": [
+   [
+    "ID",
+    "Фамилия",
+    "Город",
+    "Товар",
+    "Примечание",
+    "2024"
+   ],
+   [
+    "1001",
+    "Иванов Сергей",
+    "Москва",
+    "Чай чёрный",
+    "Доставка в пятницу после обеда",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Петрова Анна",
+    "Санкт-Петербург",
+    "Молоко",
+    "Оплата наличными при получении",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Сидоров Николай",
+    "Новосибирск",
+    "Хлеб ржаной",
+    "Заказ подтверждён менеджером",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "Кузнецова Ольга",
+    "Екатеринбург",
+    "Сыр твёрдый",
+    "Счёт выставлен, ждём оплату",
+    "2024-03-04"
+   ]
+  ]
+ },
+ {
+  "file": "detect-04.csv",
+  "note": "ru in koi8-r, delimiter \",\"",
+  "encoding": "KOI8-U",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "Фамилия",
+    "Город",
+    "Примечание",
+    "2024"
+   ],
+   [
+    "1001",
+    "Иванов Сергей",
+    "Москва",
+    "Доставка в пятницу после обеда",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Петрова Анна",
+    "Санкт-Петербург",
+    "Оплата наличными при получении",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Сидоров Николай",
+    "Новосибирск",
+    "Заказ подтверждён менеджером",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-05.csv",
+  "note": "uk in koi8-u, delimiter \",\"",
+  "encoding": "KOI8-U",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "Прізвище",
+    "Місто",
+    "Примітка",
+    "2024"
+   ],
+   [
+    "1001",
+    "Шевченко Тарас",
+    "Київ",
+    "Доставка в п'ятницю після обіду",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Ковальчук Ірина",
+    "Львів",
+    "Оплата готівкою під час отримання",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Бондаренко Євген",
+    "Харків",
+    "Замовлення підтверджене менеджером",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-06.csv",
+  "note": "ru in ibm866, delimiter \";\"",
+  "encoding": "IBM866",
+  "delimiter": ";",
+  "rows": [
+   [
+    "ID",
+    "Фамилия",
+    "Город",
+    "Примечание",
+    "2024"
+   ],
+   [
+    "1001",
+    "Иванов Сергей",
+    "Москва",
+    "Доставка в пятницу после обеда",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Петрова Анна",
+    "Санкт-Петербург",
+    "Оплата наличными при получении",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Сидоров Николай",
+    "Новосибирск",
+    "Заказ подтверждён менеджером",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-07.csv",
+  "note": "el in windows-1253, delimiter \"\\t\"",
+  "encoding": "windows-1253",
+  "delimiter": "\t",
+  "rows": [
+   [
+    "ID",
+    "Επώνυμο",
+    "Πόλη",
+    "Σημείωση",
+    "2024"
+   ],
+   [
+    "1001",
+    "Παπαδόπουλος Γιώργος",
+    "Αθήνα",
+    "Παράδοση την Παρασκευή το απόγευμα",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Νικολάου Μαρία",
+    "Θεσσαλονίκη",
+    "Πληρωμή με μετρητά κατά την παραλαβή",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Γεωργίου Δημήτρης",
+    "Πάτρα",
+    "Η παραγγελία επιβεβαιώθηκε από τον υπεύθυνο",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-08.csv",
+  "note": "tr in windows-1254, delimiter \"|\"",
+  "encoding": "windows-1254",
+  "delimiter": "|",
+  "rows": [
+   [
+    "ID",
+    "Soyadı",
+    "Şehir",
+    "Açıklama",
+    "2024"
+   ],
+   [
+    "1001",
+    "Yılmaz Ayşe",
+    "İstanbul",
+    "Teslimat cuma öğleden sonra yapılacak",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Öztürk Mehmet",
+    "İzmir",
+    "Ödeme teslimatta nakit olarak alınacak",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Çelik Gülşen",
+    "Eskişehir",
+    "Sipariş müdür tarafından onaylandı",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-09.csv",
+  "note": "he in windows-1255, delimiter \",\"",
+  "encoding": "windows-1255",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "שם משפחה",
+    "עיר",
+    "הערה",
+    "2024"
+   ],
+   [
+    "1001",
+    "כהן דוד",
+    "ירושלים",
+    "משלוח ביום שישי אחרי הצהריים",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "לוי שרה",
+    "תל אביב",
+    "תשלום במזומן בעת קבלת המשלוח",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "מזרחי יוסף",
+    "חיפה",
+    "ההזמנה אושרה על ידי המנהל",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-10.csv",
+  "note": "ar in windows-1256, delimiter \",\"",
+  "encoding": "windows-1256",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "اسم العائلة",
+    "المدينة",
+    "ملاحظة",
+    "2024"
+   ],
+   [
+    "1001",
+    "الأحمد محمد",
+    "القاهرة",
+    "التوصيل يوم الجمعة بعد الظهر",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "الحسن فاطمة",
+    "الرياض",
+    "الدفع نقدا عند الاستلام",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "العلي أحمد",
+    "دبي",
+    "تم تأكيد الطلب من قبل المدير",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-11.csv",
+  "note": "lt/lv in windows-1257, delimiter \";\"",
+  "encoding": "windows-1257",
+  "delimiter": ";",
+  "rows": [
+   [
+    "ID",
+    "Pavardė",
+    "Miestas",
+    "Pastaba",
+    "2024"
+   ],
+   [
+    "1001",
+    "Kazlauskas Jonas",
+    "Vilnius",
+    "Pristatymas penktadienį po pietų",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Bērziņa Līga",
+    "Rīga",
+    "Apmaksa skaidrā naudā saņemot preci",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Žukauskienė Rūta",
+    "Kaunas",
+    "Užsakymą patvirtino vadovas",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-12.csv",
+  "note": "vi in windows-1258, delimiter \"\\t\"",
+  "encoding": "windows-1258",
+  "delimiter": "\t",
+  "rows": [
+   [
+    "ID",
+    "Họ tên",
+    "Thành phố",
+    "Ghi chú",
+    "2024"
+   ],
+   [
+    "1001",
+    "Nguyễn Văn An",
+    "Hà Nội",
+    "Giao hàng vào chiều thứ sáu",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Trần Thị Bình",
+    "Đà Nẵng",
+    "Thanh toán bằng tiền mặt khi nhận hàng",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Lê Hoàng Cường",
+    "Hải Phòng",
+    "Đơn hàng đã được quản lý xác nhận",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-13.csv",
+  "note": "th in windows-874, delimiter \"|\"",
+  "encoding": "windows-874",
+  "delimiter": "|",
+  "rows": [
+   [
+    "ID",
+    "นามสกุล",
+    "เมือง",
+    "หมายเหตุ",
+    "2024"
+   ],
+   [
+    "1001",
+    "สมชาย ใจดี",
+    "กรุงเทพมหานคร",
+    "จัดส่งวันศุกร์ช่วงบ่าย",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "สมหญิง รักไทย",
+    "เชียงใหม่",
+    "ชำระเงินสดเมื่อได้รับสินค้า",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "ประเสริฐ มั่นคง",
+    "ภูเก็ต",
+    "ผู้จัดการยืนยันคำสั่งซื้อแล้ว",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-14.csv",
+  "note": "zh-Hans in gbk, delimiter \",\"",
+  "encoding": "gb18030",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "姓名",
+    "城市",
+    "产品",
+    "备注",
+    "2024"
+   ],
+   [
+    "1001",
+    "张伟",
+    "北京",
+    "绿茶",
+    "周五下午送货，请提前联系",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "王芳",
+    "上海",
+    "牛奶",
+    "货到付款，需要开具发票",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "李娜",
+    "广州",
+    "大米",
+    "订单已经由经理确认",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "刘洋",
+    "深圳",
+    "苹果",
+    "客户要求明天上午到达",
+    "2024-03-04"
+   ]
+  ]
+ },
+ {
+  "file": "detect-15.csv",
+  "note": "zh-Hans in gb18030, delimiter \",\"",
+  "encoding": "gb18030",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "姓名",
+    "城市",
+    "备注",
+    "2024"
+   ],
+   [
+    "1001",
+    "张伟",
+    "北京",
+    "周五下午送货，请提前联系",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "王芳",
+    "上海",
+    "货到付款，需要开具发票",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "李娜",
+    "成都",
+    "生僻字𠀀已经录入系统",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-16.csv",
+  "note": "zh-Hant in big5, delimiter \";\"",
+  "encoding": "Big5",
+  "delimiter": ";",
+  "rows": null
+ },
+ {
+  "file": "detect-17.csv",
+  "note": "ja in shift_jis, delimiter \"\\t\"",
+  "encoding": "Shift_JIS",
+  "delimiter": "\t",
+  "rows": [
+   [
+    "ID",
+    "氏名",
+    "都市",
+    "商品",
+    "備考",
+    "2024"
+   ],
+   [
+    "1001",
+    "佐藤太郎",
+    "東京",
+    "緑茶",
+    "金曜日の午後に配送してください",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "鈴木花子",
+    "大阪",
+    "牛乳",
+    "代金引換で支払います",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "高橋健一",
+    "名古屋",
+    "ソース",
+    "注文は担当者が確認しました",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "田中美咲",
+    "福岡",
+    "表示ラベル",
+    "明日の午前中に届けてほしい",
+    "2024-03-04"
+   ]
+  ]
+ },
+ {
+  "file": "detect-18.csv",
+  "note": "ja in euc-jp, delimiter \"|\"",
+  "encoding": "EUC-JP",
+  "delimiter": "|",
+  "rows": [
+   [
+    "ID",
+    "氏名",
+    "都市",
+    "備考",
+    "2024"
+   ],
+   [
+    "1001",
+    "佐藤太郎",
+    "東京",
+    "金曜日の午後に配送してください",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "鈴木花子",
+    "大阪",
+    "代金引換で支払います",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "高橋健一",
+    "名古屋",
+    "注文は担当者が確認しました",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-19.csv",
+  "note": "ko in euc-kr, delimiter \",\"",
+  "encoding": "EUC-KR",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "이름",
+    "도시",
+    "상품",
+    "비고",
+    "2024"
+   ],
+   [
+    "1001",
+    "김민준",
+    "서울",
+    "녹차",
+    "금요일 오후에 배송해 주세요",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "이서연",
+    "부산",
+    "우유",
+    "물건을 받을 때 현금으로 결제합니다",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "박지훈",
+    "대구",
+    "쌀",
+    "주문은 담당자가 확인했습니다",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "최유진",
+    "인천",
+    "사과",
+    "내일 오전까지 도착하기를 원합니다",
+    "2024-03-04"
+   ]
+  ]
+ },
+ {
+  "file": "detect-20.csv",
+  "note": "ASCII only: UTF-8 by default",
+  "encoding": "UTF-8",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "name",
+    "city",
+    "2024"
+   ],
+   [
+    "1001",
+    "Ana",
+    "Lima",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Bo",
+    "Oslo",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Cy",
+    "Rome",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-21.csv",
+  "note": "valid UTF-8 without a byte order mark",
+  "encoding": "UTF-8",
+  "delimiter": ";",
+  "rows": [
+   [
+    "ID",
+    "Name",
+    "Stadt",
+    "Produkt",
+    "Bemerkung",
+    "2024"
+   ],
+   [
+    "1001",
+    "François Dupré",
+    "Besançon",
+    "Crème brûlée",
+    "Livré à l'entrepôt numéro 3",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Jürgen Müller",
+    "München",
+    "Käsespätzle",
+    "Größe passt, Lieferung pünktlich",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "José Muñoz",
+    "Logroño",
+    "Piña colada",
+    "Pagó con tarjeta; envío mañana",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "Søren Ærø",
+    "Århus",
+    "Smørrebrød",
+    "Leveret før tiden",
+    "2024-03-04"
+   ],
+   [
+    "1005",
+    "Zoë Brontë",
+    "Reykjavík",
+    "Café au lait",
+    "Réservé pour l'été",
+    "2024-03-05"
+   ]
+  ]
+ },
+ {
+  "file": "detect-22.csv",
+  "note": "UTF-8 with a byte order mark",
+  "encoding": "UTF-8",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "Name",
+    "Stadt",
+    "Produkt",
+    "Bemerkung",
+    "2024"
+   ],
+   [
+    "1001",
+    "François Dupré",
+    "Besançon",
+    "Crème brûlée",
+    "Livré à l'entrepôt numéro 3",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Jürgen Müller",
+    "München",
+    "Käsespätzle",
+    "Größe passt, Lieferung pünktlich",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "José Muñoz",
+    "Logroño",
+    "Piña colada",
+    "Pagó con tarjeta; envío mañana",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "Søren Ærø",
+    "Århus",
+    "Smørrebrød",
+    "Leveret før tiden",
+    "2024-03-04"
+   ],
+   [
+    "1005",
+    "Zoë Brontë",
+    "Reykjavík",
+    "Café au lait",
+    "Réservé pour l'été",
+    "2024-03-05"
+   ]
+  ]
+ },
+ {
+  "file": "detect-23.csv",
+  "note": "UTF-16LE with a byte order mark",
+  "encoding": "UTF-16LE",
+  "delimiter": "\t",
+  "rows": [
+   [
+    "ID",
+    "Name",
+    "Stadt",
+    "Produkt",
+    "Bemerkung",
+    "2024"
+   ],
+   [
+    "1001",
+    "François Dupré",
+    "Besançon",
+    "Crème brûlée",
+    "Livré à l'entrepôt numéro 3",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Jürgen Müller",
+    "München",
+    "Käsespätzle",
+    "Größe passt, Lieferung pünktlich",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "José Muñoz",
+    "Logroño",
+    "Piña colada",
+    "Pagó con tarjeta; envío mañana",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "Søren Ærø",
+    "Århus",
+    "Smørrebrød",
+    "Leveret før tiden",
+    "2024-03-04"
+   ],
+   [
+    "1005",
+    "Zoë Brontë",
+    "Reykjavík",
+    "Café au lait",
+    "Réservé pour l'été",
+    "2024-03-05"
+   ]
+  ]
+ },
+ {
+  "file": "detect-24.csv",
+  "note": "UTF-16LE without a byte order mark",
+  "encoding": "UTF-16LE",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "name",
+    "city",
+    "2024"
+   ],
+   [
+    "1001",
+    "Ana",
+    "Lima",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Bo",
+    "Oslo",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "Cy",
+    "Rome",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-25.csv",
+  "note": "gb18030 with its byte order mark 84 31 95 33",
+  "encoding": "gb18030",
+  "delimiter": ";",
+  "rows": [
+   [
+    "ID",
+    "姓名",
+    "城市",
+    "备注",
+    "2024"
+   ],
+   [
+    "1001",
+    "张伟",
+    "北京",
+    "周五下午送货，请提前联系",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "王芳",
+    "上海",
+    "货到付款，需要开具发票",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "李娜",
+    "成都",
+    "生僻字𠀀已经录入系统",
+    "2024-03-03"
+   ]
+  ]
+ },
+ {
+  "file": "detect-26.csv",
+  "note": "UTF-8 declared as windows-1252",
+  "encoding": "UTF-8",
+  "delimiter": ";",
+  "rows": [
+   [
+    "ID",
+    "Name",
+    "Stadt",
+    "Produkt",
+    "Bemerkung",
+    "2024"
+   ],
+   [
+    "1001",
+    "François Dupré",
+    "Besançon",
+    "Crème brûlée",
+    "Livré à l'entrepôt numéro 3",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "Jürgen Müller",
+    "München",
+    "Käsespätzle",
+    "Größe passt, Lieferung pünktlich",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "José Muñoz",
+    "Logroño",
+    "Piña colada",
+    "Pagó con tarjeta; envío mañana",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "Søren Ærø",
+    "Århus",
+    "Smørrebrød",
+    "Leveret før tiden",
+    "2024-03-04"
+   ],
+   [
+    "1005",
+    "Zoë Brontë",
+    "Reykjavík",
+    "Café au lait",
+    "Réservé pour l'été",
+    "2024-03-05"
+   ]
+  ]
+ },
+ {
+  "file": "detect-27.csv",
+  "note": "declared and right",
+  "encoding": "Shift_JIS",
+  "delimiter": ",",
+  "rows": [
+   [
+    "ID",
+    "氏名",
+    "都市",
+    "商品",
+    "備考",
+    "2024"
+   ],
+   [
+    "1001",
+    "佐藤太郎",
+    "東京",
+    "緑茶",
+    "金曜日の午後に配送してください",
+    "2024-03-01"
+   ],
+   [
+    "1002",
+    "鈴木花子",
+    "大阪",
+    "牛乳",
+    "代金引換で支払います",
+    "2024-03-02"
+   ],
+   [
+    "1003",
+    "高橋健一",
+    "名古屋",
+    "ソース",
+    "注文は担当者が確認しました",
+    "2024-03-03"
+   ],
+   [
+    "1004",
+    "田中美咲",
+    "福岡",
+    "表示ラベル",
+    "明日の午前中に届けてほしい",
+    "2024-03-04"
+   ]
+  ]
+ },
+ {
+  "file": "detect-28.csv",
+  "note": "RFC 4180 section 2 rules 6 and 7",
+  "encoding": "UTF-8",
+  "delimiter": ",",
+  "rows": [
+   [
+    "aaa",
+    "b\r\nbb",
+    "ccc"
+   ],
+   [
+    "zzz",
+    "yyy",
+    "xxx"
+   ],
+   [
+    "a\"b",
+    "2",
+    "3"
+   ]
+  ]
+ }
+]
