@@ -30,7 +30,7 @@ pub(super) fn encoding<R: Read + Seek>(
         let encoding = Encoding::for_label(name.as_bytes());
         return encoding
             .map(|e| (e, 0))
-            .ok_or_else(|| Error::Encoding(name.to_owned()));
+            .ok_or_else(|| Error::UnknownEncoding(name.to_owned()));
     }
     if let Some(wide) = wide(start)? {
         return Ok((wide, 0));
@@ -88,7 +88,7 @@ fn wide(start: &[u8]) -> Result<Option<&'static Encoding>, Error> {
         [0, 0] => Ok(None),
         [even, odd] if odd >= even * 20 => Ok(Some(UTF_16LE)),
         [even, odd] if even >= odd * 20 => Ok(Some(UTF_16BE)),
-        _ => Err(Error::Kind(Kind::Other)),
+        _ => Err(Error::WrongKind(Kind::Other)),
     }
 }
 

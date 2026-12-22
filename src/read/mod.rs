@@ -266,7 +266,7 @@ impl<'a> Row<'a> {
         self.line.hidden
     }
 
-    /// Columns up to the last with something in it. Rows of one table differ.
+    /// Columns up to the last with more than space in it, whether the header has a name for them or not. Rows of one table differ.
     pub fn len(&self) -> usize {
         self.line.slots.len()
     }
@@ -288,7 +288,7 @@ impl<'a> Row<'a> {
         self.line.slots.iter().map(move |(slot, _)| row.cell(*slot))
     }
 
-    /// The number format of a cell as the workbook writes it: `0.00%`, `00000`. Empty where there is none, and for the built-in ones
+    /// The number format of a cell as the workbook writes it: `0.00%`, `00000`. Empty where there is none, for a cell with nothing in it, and for the built-in ones
     /// that look different in every country.
     pub fn format(&self, column: usize) -> &'a str {
         let style = self.line.slots.get(column).map(|(_, style)| *style);
@@ -356,7 +356,7 @@ impl<R: Read + Seek> Reader<R> {
         let body = if first.starts_with(b"PK\x03\x04") {
             Body::Book(book::Book::open(file, options)?)
         } else if first == crate::kind::COMPOUND {
-            return Err(Error::Kind(crate::kind::of(&mut file)?));
+            return Err(Error::WrongKind(crate::kind::of(&mut file)?));
         } else {
             Body::Lines(csv::Lines::open(file, options)?)
         };
@@ -377,7 +377,7 @@ impl<R: Read + Seek> Reader<R> {
             Body::Book(book) => book.go(sheet)?,
             Body::Lines(lines) => match sheet {
                 Pick::First | Pick::At(0) => lines.again()?,
-                Pick::At(_) | Pick::Name(_) => return Err(Error::Sheet),
+                Pick::At(_) | Pick::Name(_) => return Err(Error::NoSheet),
             },
         }
         self.head(header)
@@ -404,7 +404,7 @@ impl<R: Read + Seek> Reader<R> {
             }
             return Ok(());
         }
-        Err(Error::Header)
+        Err(Error::NoHeader)
     }
 
     /// What was read: a workbook, or a text file and how it is written.

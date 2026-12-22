@@ -24,7 +24,7 @@ impl<W: Write> Lines<W> {
         let encoding = Encoding::for_label(options.encoding.as_bytes())
             // Those cannot be written by the Encoding Standard.
             .filter(|e| *e != UTF_16LE && *e != UTF_16BE)
-            .ok_or_else(|| Error::Encoding(options.encoding.clone()))?;
+            .ok_or_else(|| Error::UnknownEncoding(options.encoding.clone()))?;
         if encoding == UTF_8 && options.mark {
             out.write_all(b"\xEF\xBB\xBF")?;
         }
@@ -41,7 +41,7 @@ impl<W: Write> Lines<W> {
 
     pub fn sheet(&mut self, columns: Vec<Column>) -> Result<(), Error> {
         if self.columns.is_some() {
-            return Err(Error::Sheet);
+            return Err(Error::NoSheet);
         }
         self.columns = Some(columns.len());
         self.row(columns.iter().map(|c| Value::Text(&c.name)))
@@ -49,7 +49,7 @@ impl<W: Write> Lines<W> {
     }
 
     pub fn row<'v>(&mut self, values: impl Iterator<Item = Value<'v>>) -> Result<(), Error> {
-        let most = self.columns.ok_or(Error::Sheet)?;
+        let most = self.columns.ok_or(Error::NoSheet)?;
         let from = self.text.len();
         let mut column = 0;
         let row = self.row + 1;
@@ -61,7 +61,7 @@ impl<W: Write> Lines<W> {
             };
             if let Err(wrong) = done {
                 self.text.truncate(from);
-                return Err(Error::Value { row, column, wrong });
+                return Err(Error::BadValue { row, column, wrong });
             }
             column += 1;
         }
@@ -190,7 +190,7 @@ impl<W: Write> Lines<W> {
             self.text.clear();
             self.row = row - 1;
             let wrong = Wrong::Character;
-            return Err(Error::Value { row, column, wrong });
+            return Err(Error::BadValue { row, column, wrong });
         }
         self.out.write_all(&self.raw)?;
         self.text.clear();
@@ -199,7 +199,7 @@ impl<W: Write> Lines<W> {
 
     pub fn finish(mut self) -> Result<W, Error> {
         if self.columns.is_none() {
-            return Err(Error::Sheet);
+            return Err(Error::NoSheet);
         }
         if self.encoder.is_none() {
             self.flush(self.row)?;

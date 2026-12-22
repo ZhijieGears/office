@@ -1,5 +1,6 @@
 use office::{
-    Data, Fault, Field, Fields, Kind, List, Record, Template, TemplateOptions, Value, Words,
+    Asked, Data, Fault, Field, Fields, Kind, List, Record, Sort, Template, TemplateOptions, Value,
+    Words,
 };
 
 use crate::common::{data, has, part, zip};
@@ -245,7 +246,12 @@ fn headers_and_text_boxes_are_filled() {
     );
     let text = file(&(boxed.clone() + &boxed), &p("Page of {{name}}"), "");
     let template = Template::open(&text, &TemplateOptions::default()).unwrap();
-    assert_eq!(template.fields(), ["name"]);
+    let name = Asked {
+        name: "name".into(),
+        sort: Sort::Text,
+        within: vec![],
+    };
+    assert_eq!(template.fields(), [name]);
     assert_eq!(template.kind(), Kind::Docx);
     let out = template.fill(&sample(), Vec::new()).unwrap();
     assert!(part(&out, "word/header1.xml").contains(">Ann</w:t>"));
@@ -429,6 +435,49 @@ fn marks_are_compared_with_the_fields_there_are() {
     ] {
         assert_eq!(faults(text), [is], "{text}");
     }
+}
+
+/// A program looks up only what a template asks for.
+#[test]
+fn a_template_says_what_it_asks_for() {
+    let text = p(
+        "{{?paid}}{{paid}}{{/paid}}{{total}}{{total.number}}{{#lines}}{{item}}{{#parts}}{{part}}{{image:item}}{{/parts}}{{^item}}{{/item}}{{/lines}}{{item}}",
+    );
+    let asked: Vec<String> = open(&text)
+        .fields()
+        .iter()
+        .map(|a| format!("{:?} {} {}", a.sort, a.name, a.within.join("/")))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            "Text paid ",
+            "Value total ",
+            "List lines ",
+            "Text item lines",
+            "List parts lines",
+            "Text part lines/parts",
+            "Picture item lines/parts",
+            "Text item ",
+        ]
+    );
+    let mut all = Record::new();
+    all.set("paid", true).set("late", false);
+    let text = p("{{?paid}}a{{/paid}}{{?late}}b{{/late}}{{^late}}c{{/late}}");
+    let out = open(&text).fill(&all, Vec::new()).unwrap();
+    assert_eq!(body(&out), "<w:p>[a][c]</w:p>");
+}
+
+/// The first problem is the one people meet first.
+#[test]
+fn problems_are_in_the_order_of_the_file() {
+    assert_eq!(
+        problems(&(p("{{#lines}}") + &p("{{item}} {{nam"))),
+        [
+            "not_closed: {{#lines}} in document, paragraph 1",
+            "unfinished: {{nam in document, paragraph 2"
+        ]
+    );
 }
 
 #[test]

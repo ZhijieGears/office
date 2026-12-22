@@ -71,7 +71,7 @@ pub enum Error {
     /// Reading or writing the bytes themselves went wrong.
     Io(std::io::Error),
     /// The file is whole, but of a kind that is not read here.
-    Kind(crate::Kind),
+    WrongKind(crate::Kind),
     /// The file is cut off, changed or was never what it says; `part` is the part of the archive, empty for the archive itself.
     Damaged {
         /// Name of the part.
@@ -80,25 +80,25 @@ pub enum Error {
     /// More than was allowed.
     TooLarge(Limit),
     /// A text file has bytes that are nothing in its encoding.
-    Text {
+    BadText {
         /// Line of the file, from 1.
         line: u64,
     },
     /// A quote that is never closed.
-    Quote {
+    OpenQuote {
         /// Line of the file where it opens, from 1.
         line: u64,
     },
     /// No encoding is called that.
-    Encoding(String),
+    UnknownEncoding(String),
     /// There is no such sheet, or none at all.
-    Sheet,
+    NoSheet,
     /// The table has no row of names.
-    Header,
+    NoHeader,
     /// A name no sheet can have, or one there is already.
-    Name(String),
+    BadName(String),
     /// A value that cannot be written.
-    Value {
+    BadValue {
         /// Row in the sheet or file, from 1.
         row: u64,
         /// Column, from 0.
@@ -112,9 +112,9 @@ pub enum Error {
         part: String,
     },
     /// Something is wrong with the marks of a template; this is the first.
-    Template(Box<crate::Problem>),
+    BadTemplate(Box<crate::Problem>),
     /// What was given for a mark does not fit it.
-    Data {
+    BadData {
         /// The mark as it stands in the template.
         mark: String,
     },
@@ -131,19 +131,19 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Io(_) => "io",
-            Self::Kind(_) => "wrong_kind",
+            Self::WrongKind(_) => "wrong_kind",
             Self::Damaged { .. } => "damaged",
             Self::TooLarge(_) => "too_large",
-            Self::Text { .. } => "bad_text",
-            Self::Quote { .. } => "open_quote",
-            Self::Encoding(_) => "unknown_encoding",
-            Self::Sheet => "no_sheet",
-            Self::Header => "no_header",
-            Self::Name(_) => "bad_name",
-            Self::Value { .. } => "bad_value",
+            Self::BadText { .. } => "bad_text",
+            Self::OpenQuote { .. } => "open_quote",
+            Self::UnknownEncoding(_) => "unknown_encoding",
+            Self::NoSheet => "no_sheet",
+            Self::NoHeader => "no_header",
+            Self::BadName(_) => "bad_name",
+            Self::BadValue { .. } => "bad_value",
             Self::Refused { .. } => "refused",
-            Self::Template(_) => "bad_template",
-            Self::Data { .. } => "bad_data",
+            Self::BadTemplate(_) => "bad_template",
+            Self::BadData { .. } => "bad_data",
         }
     }
 }
@@ -153,18 +153,18 @@ impl fmt::Display for Error {
         f.write_str(self.code())?;
         match self {
             Self::Io(e) => write!(f, ": {e}"),
-            Self::Kind(kind) => write!(f, ": {kind:?}"),
+            Self::WrongKind(kind) => write!(f, ": {kind:?}"),
             Self::Damaged { part } if part.is_empty() => Ok(()),
             Self::Damaged { part: what }
             | Self::Refused { part: what }
-            | Self::Data { mark: what }
-            | Self::Encoding(what)
-            | Self::Name(what) => write!(f, ": {what}"),
-            Self::Template(problem) => write!(f, ": {problem}"),
+            | Self::BadData { mark: what }
+            | Self::UnknownEncoding(what)
+            | Self::BadName(what) => write!(f, ": {what}"),
+            Self::BadTemplate(problem) => write!(f, ": {problem}"),
             Self::TooLarge(limit) => write!(f, ": {}", limit.code()),
-            Self::Text { line } | Self::Quote { line } => write!(f, ": line {line}"),
-            Self::Sheet | Self::Header => Ok(()),
-            Self::Value { row, column, wrong } => {
+            Self::BadText { line } | Self::OpenQuote { line } => write!(f, ": line {line}"),
+            Self::NoSheet | Self::NoHeader => Ok(()),
+            Self::BadValue { row, column, wrong } => {
                 write!(f, ": {} in row {row}, column {column}", wrong.code())
             }
         }

@@ -73,7 +73,7 @@ impl<R: Read + Seek> Book<R> {
         let mut scan = Scan::new(Stream::new(file, limits.unpacked), limits.cell);
         let kind = kind::of_archive(&mut scan, &directory)?;
         if !matches!(kind, Kind::Xlsx | Kind::Xlsm | Kind::Xltx | Kind::Xltm) {
-            return Err(Error::Kind(kind));
+            return Err(Error::WrongKind(kind));
         }
         let main = package::main_part(&mut scan, &directory)?.ok_or_else(|| Error::damaged(""))?;
         let relations = package::relations(&mut scan, &directory, &main)?;
@@ -244,7 +244,9 @@ impl<R: Read + Seek> Book<R> {
                     .position(|s| s.name.to_lowercase() == name)
             }
         };
-        let at = at.filter(|at| *at < self.parts.len()).ok_or(Error::Sheet)?;
+        let at = at
+            .filter(|at| *at < self.parts.len())
+            .ok_or(Error::NoSheet)?;
         let part = self.parts.get(at).map_or("", String::as_str);
         let entry = self.directory.find(part);
         self.scan.open(entry.ok_or_else(|| Error::damaged(part))?)?;

@@ -46,6 +46,13 @@ impl From<String> for Data<'_> {
     }
 }
 
+/// `true` or `false`, for `{{?…}}`.
+impl From<bool> for Data<'_> {
+    fn from(yes: bool) -> Self {
+        Self::Value(if yes { "true" } else { "false" }.into(), Value::Bool(yes))
+    }
+}
+
 impl<'a> From<Record<'a>> for Data<'a> {
     fn from(r: Record<'a>) -> Self {
         Self::Record(r)

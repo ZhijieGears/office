@@ -131,7 +131,7 @@ impl<W: Write> Book<W> {
             || !name.chars().all(|c| allowed(c) && !c.is_control())
             || self.names.iter().any(same)
         {
-            return Err(Error::Name(name.to_owned()));
+            return Err(Error::BadName(name.to_owned()));
         }
         if columns.len() > COLUMNS {
             return Err(Error::TooLarge(Limit::Columns));
@@ -174,7 +174,7 @@ impl<W: Write> Book<W> {
 
     fn header(&mut self, bold: u32) -> Result<(), Error> {
         let Some(open) = &mut self.open else {
-            return Err(Error::Sheet);
+            return Err(Error::NoSheet);
         };
         if open.places.is_empty() || open.places.iter().all(|p| p.column.name.is_empty()) {
             return Ok(());
@@ -186,7 +186,7 @@ impl<W: Write> Book<W> {
             if !name.is_empty() {
                 place.widest = wide(&name);
                 text_cell(&mut self.text, &place.letters, b"1", bold, &name).map_err(|wrong| {
-                    Error::Value {
+                    Error::BadValue {
                         row: 1,
                         column,
                         wrong,
@@ -208,7 +208,7 @@ impl<W: Write> Book<W> {
 
     pub fn row<'v>(&mut self, values: impl Iterator<Item = Value<'v>>) -> Result<(), Error> {
         let Some(mut open) = self.open.take() else {
-            return Err(Error::Sheet);
+            return Err(Error::NoSheet);
         };
         let done = self.put(&mut open, values);
         self.open = Some(open);
@@ -238,7 +238,7 @@ impl<W: Write> Book<W> {
                 self.text.truncate(from);
                 open.links.truncate(links);
                 let row = u64::from(open.rows) + 1;
-                return Err(Error::Value { row, column, wrong });
+                return Err(Error::BadValue { row, column, wrong });
             }
         }
         self.text.extend_from_slice(b"</row>");
@@ -492,7 +492,7 @@ impl<W: Write> Book<W> {
 
     pub fn finish(mut self) -> Result<W, Error> {
         if self.names.is_empty() {
-            return Err(Error::Sheet);
+            return Err(Error::NoSheet);
         }
         self.close()?;
         let shown = self.names.len();

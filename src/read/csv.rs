@@ -57,7 +57,7 @@ impl<R: Read + Seek> Lines<R> {
             lossy,
         } = &options.csv;
         if !matches!(options.sheet, super::Pick::First | super::Pick::At(0)) {
-            return Err(Error::Sheet);
+            return Err(Error::NoSheet);
         }
         file.seek(SeekFrom::Start(0))?;
         let (encoding, start) =
@@ -165,7 +165,7 @@ impl<R: Read + Seek> Lines<R> {
                 }
                 DecoderResult::Malformed(_, _) => {
                     let line = self.line + feeds(&self.text);
-                    return Err(Error::Text { line });
+                    return Err(Error::BadText { line });
                 }
             }
         }
@@ -189,7 +189,9 @@ impl<R: Read + Seek> Lines<R> {
                     continue;
                 }
                 match state {
-                    State::Quoted | State::Escaped => return Err(Error::Quote { line: opened }),
+                    State::Quoted | State::Escaped => {
+                        return Err(Error::OpenQuote { line: opened });
+                    }
                     State::Start | State::Plain | State::Closed => {}
                 }
                 if begun {

@@ -14,8 +14,8 @@ mod zip;
 
 pub use error::{Error, Limit, Wrong};
 pub use fill::{
-    Data, Fault, Field, Fields, List, Part, Place, Problem, Record, Template, TemplateOptions,
-    Words,
+    Asked, Data, Fault, Field, Fields, List, Part, Place, Problem, Record, Sort, Template,
+    TemplateOptions, Words,
 };
 pub use kind::{Kind, kind};
 pub use read::{Cell, Csv, Header, Limits, Merged, Pick, ReadOptions, Reader, Row, Sheet, Source};

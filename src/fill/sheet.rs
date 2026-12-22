@@ -1842,7 +1842,7 @@ impl<'d> Render<'d> {
                         return Ok(());
                     }
                     Some(Typed::Bad(wrong)) => {
-                        return Err(Error::Value {
+                        return Err(Error::BadValue {
                             row: row.into(),
                             column: fill.column,
                             wrong,
@@ -1911,7 +1911,7 @@ impl<'d> Render<'d> {
             })
             .sum();
         if units > TEXT {
-            return Err(Error::Value {
+            return Err(Error::BadValue {
                 row: row.into(),
                 column: fill.column,
                 wrong: Wrong::Long,

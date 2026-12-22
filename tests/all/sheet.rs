@@ -624,8 +624,8 @@ fn every_wrong_mark_is_said_with_its_cell() {
     assert_eq!(
         problems(&[&["{{#a}}{{b}}"], &["{{/a}}"]], book),
         [
-            "misplaced: {{b}} in My data!A1",
-            "misplaced: {{#a}} in My data!A1"
+            "misplaced: {{#a}} in My data!A1",
+            "misplaced: {{b}} in My data!A1"
         ]
     );
 }

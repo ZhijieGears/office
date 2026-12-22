@@ -21,7 +21,7 @@ use flate2::{Compress, Compression};
 
 pub use data::{Data, List, Record};
 pub use mark::Words;
-pub use marks::{Fault, Field, Fields, Part, Place, Problem};
+pub use marks::{Asked, Fault, Field, Fields, Part, Place, Problem, Sort};
 
 use crate::error::{Error, Limit};
 use crate::kind::{Kind, kind};
@@ -160,7 +160,7 @@ impl Template {
             | Kind::Odp
             | Kind::Locked
             | Kind::Zip
-            | Kind::Other) => return Err(Error::Kind(other)),
+            | Kind::Other) => return Err(Error::WrongKind(other)),
         };
         let mut cursor = Cursor::new(file);
         let directory = Directory::read(&mut cursor, 10_000)?;
@@ -196,6 +196,7 @@ impl Template {
         } else {
             template.excel(&mut files, &main)?;
         }
+        template.marks.in_order();
         template.types = plain_kind(std::mem::take(&mut template.types));
         for entry in files.directory.entries.clone() {
             if entry.name.ends_with('/') {
@@ -235,9 +236,9 @@ impl Template {
         &self.marks.problems
     }
 
-    /// The names of the fields its marks ask for, each once, in the order they first stand there.
-    pub fn fields(&self) -> Vec<String> {
-        self.marks.names()
+    /// The fields its marks ask for, each once, in the order they first stand there.
+    pub fn fields(&self) -> Vec<Asked> {
+        self.marks.asked()
     }
 
     /// The marks that do not fit these fields.
@@ -281,7 +282,7 @@ impl Template {
     /// Fills it in and writes the file, from its beginning to its end.
     pub fn fill<W: Write>(&self, data: &Record<'_>, out: W) -> Result<W, Error> {
         if let Some(problem) = self.marks.problems.first() {
-            return Err(Error::Template(Box::new(problem.clone())));
+            return Err(Error::BadTemplate(Box::new(problem.clone())));
         }
         let mut render = Render {
             marks: &self.marks,
@@ -816,7 +817,7 @@ impl<'d> Render<'d> {
     }
 
     fn bad(&self, mark: u32) -> Error {
-        Error::Data {
+        Error::BadData {
             mark: self.marks.shown(mark),
         }
     }

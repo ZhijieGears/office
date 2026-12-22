@@ -155,6 +155,32 @@ pub enum Field {
     List(Fields),
 }
 
+/// What a template asks for: a field that a mark names.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Asked {
+    /// Its name as the mark has it, without `.number`: `customer.city`.
+    pub name: String,
+    /// What it is to be.
+    pub sort: Sort,
+    /// The lists that are repeated around the mark, the outermost first. The field may be one of theirs, or of the record.
+    pub within: Vec<String>,
+}
+
+/// What a mark wants of its field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Sort {
+    /// Only whether there is anything in it.
+    Flag,
+    /// Its text.
+    Text,
+    /// Its value, or its text and its value.
+    Value,
+    /// A picture.
+    Picture,
+    /// Rows.
+    List,
+}
+
 /// The fields there are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fields(Vec<(String, Field)>);
@@ -208,6 +234,8 @@ pub(crate) struct Marks {
     pub words: Words,
     pub all: Vec<Mark>,
     pub problems: Vec<Problem>,
+    /// By each problem, the number of the mark it is about or stands before.
+    pub at: Vec<u32>,
 }
 
 impl Marks {
@@ -230,6 +258,10 @@ impl Marks {
     }
 
     pub fn problem(&mut self, fault: Fault, mark: &str, place: Place) {
+        self.problem_at(self.all.len() as u32, fault, mark, place);
+    }
+
+    fn problem_at(&mut self, at: u32, fault: Fault, mark: &str, place: Place) {
         let problem = Problem {
             fault,
             mark: mark.to_owned(),
@@ -238,12 +270,24 @@ impl Marks {
         // Word keeps text boxes twice, and a change in every run it touched.
         if !self.problems.contains(&problem) {
             self.problems.push(problem);
+            self.at.push(at);
         }
     }
 
-    pub fn wrong(&mut self, fault: Fault, mark: u32) {
-        if let Some(mark) = self.get(mark).cloned() {
-            self.problem(fault, &mark.shown, mark.place);
+    /// Puts the problems in the order in which they stand in the file.
+    pub fn in_order(&mut self) {
+        let at = std::mem::take(&mut self.at);
+        let mut all: Vec<_> = at
+            .into_iter()
+            .zip(std::mem::take(&mut self.problems))
+            .collect();
+        all.sort_by_key(|(at, _)| *at);
+        self.problems = all.into_iter().map(|(_, problem)| problem).collect();
+    }
+
+    pub fn wrong(&mut self, fault: Fault, number: u32) {
+        if let Some(mark) = self.get(number).cloned() {
+            self.problem_at(number, fault, &mark.shown, mark.place);
         }
     }
 
@@ -311,13 +355,41 @@ impl Marks {
         pairs
     }
 
-    /// The names of the fields that are asked for, each once, in order.
-    pub fn names(&self) -> Vec<String> {
-        let mut all: Vec<String> = Vec::new();
-        for mark in self.all.iter().filter(|m| m.act != Act::End) {
-            let name = mark.path.join(".");
-            if !all.contains(&name) {
-                all.push(name);
+    /// The fields that are asked for, each once, in order.
+    pub fn asked(&self) -> Vec<Asked> {
+        let mut all: Vec<Asked> = Vec::new();
+        for mark in &self.all {
+            let mut path = mark.path.as_slice();
+            let sort = match mark.act {
+                Act::End => continue,
+                Act::If | Act::Unless => Sort::Flag,
+                Act::Each => Sort::List,
+                Act::Picture(_) => Sort::Picture,
+                Act::Text => match path.split_last() {
+                    Some((last, rest)) if *last == self.words.number && !rest.is_empty() => {
+                        path = rest;
+                        Sort::Value
+                    }
+                    _ => Sort::Text,
+                },
+            };
+            let mut within = Vec::new();
+            let mut up = mark.up;
+            while let Some(around) = up.and_then(|n| self.get(n)) {
+                if around.act == Act::Each {
+                    within.insert(0, around.path.join("."));
+                }
+                up = around.up;
+            }
+            let name = path.join(".");
+            let same = |a: &&mut Asked| {
+                // A text is also what a value has, and whether there is anything can be said of all.
+                let one = a.sort.min(sort) == Sort::Flag || a.sort.max(sort) <= Sort::Value;
+                a.name == name && a.within == within && (one || a.sort == sort)
+            };
+            match all.iter_mut().find(same) {
+                Some(asked) => asked.sort = asked.sort.max(sort),
+                None => all.push(Asked { name, sort, within }),
             }
         }
         all

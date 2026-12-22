@@ -258,3 +258,14 @@ fn a_file_is_written_as_spreadsheets_want_it() {
         "bad_value: columns in row 2, column 2"
     );
 }
+
+/// People write more than the header says: nothing of it is lost but what is only space.
+#[test]
+fn cells_beyond_the_header_are_there() {
+    let file = std::io::Cursor::new("a;b\n1;2;three\n4;5; \n");
+    let mut table = office::Reader::open(file, &office::ReadOptions::default()).unwrap();
+    let row = table.next().unwrap().unwrap();
+    assert_eq!((row.len(), row.get(2)), (3, office::Cell::Text("three")));
+    let row = table.next().unwrap().unwrap();
+    assert_eq!((row.len(), row.get(2)), (2, office::Cell::Empty));
+}

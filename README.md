@@ -34,6 +34,46 @@ assert_eq!(seen, ["2: Ann", "4: Bob"]);
 # Ok::<(), office::Error>(())
 ```
 
+With what is known of the file, and with every sort of cell and the errors people can do something about:
+
+```rust
+use office::{Cell, Error, Header, Pick, ReadOptions, Reader, Source};
+
+fn prices(file: impl std::io::Read + std::io::Seek) -> Result<Vec<String>, String> {
+    let options = ReadOptions {
+        sheet: Pick::Name("Prices".into()), // or Pick::First, Pick::At(0)
+        header: Header::At(3),              // or Header::First, Header::None
+        ..ReadOptions::default()
+    };
+    let mut table = Reader::open(file, &options).map_err(|e| match e {
+        Error::NoSheet => "no sheet is called Prices".to_owned(),
+        Error::WrongKind(kind) => format!("this is a .{} file", kind.extension()),
+        Error::OpenQuote { line } => format!("line {line}: a quote is never closed"),
+        other => other.to_string(), // its code and where: "damaged: xl/workbook.xml"
+    })?;
+    if let Source::Csv { encoding, delimiter } = table.source() {
+        println!("{encoding}, {}", char::from(delimiter));
+    }
+    let mut all = Vec::new();
+    while let Some(row) = table.next().map_err(|e| e.to_string())? {
+        for cell in row.iter() {
+            all.push(match cell {
+                Cell::Empty => "-".into(),
+                Cell::Text(text) | Cell::Number(text) | Cell::Error(text) => text.to_owned(),
+                Cell::Bool(yes) => yes.to_string(),
+                Cell::Date(day) => day.to_string(),          // jiff::civil::Date
+                Cell::DateTime(at) => at.to_string(),        // jiff::civil::DateTime
+                Cell::Time(at) => at.to_string(),            // jiff::civil::Time
+                Cell::Duration(long) => long.to_string(),    // jiff::SignedDuration
+            });
+        }
+    }
+    Ok(all)
+}
+# let old = std::io::Cursor::new(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1");
+# assert!(prices(old).is_err());
+```
+
 `Reader::open` takes anything that is `Read + Seek` and finds out itself whether it is a workbook or a text file. Give it a `File` or a `Cursor`, not a `BufReader`: it has buffers of its own.
 
 | Function | Gives |
@@ -45,9 +85,9 @@ assert_eq!(seen, ["2: Ann", "4: Bob"]);
 | `source()` | `Workbook`, or `Csv` with its encoding and delimiter |
 | `merged()` | Cells made one, once all rows are read |
 
-A `Row` has `number()` (what a spreadsheet shows at its side; empty rows count), `line()` (where it begins in a CSV file), `is_hidden()`, `len()`, `get(column)`, `iter()` and `format(column)` (the number format, for example `0.00%` or `00000`).
+The `Row` and its cells live until the next `next()`. A `Row` has `number()` (what a spreadsheet shows at its side; empty rows count), `line()` (where it begins in a CSV file), `is_hidden()`, `len()`, `get(column)` (a `Cell` by value; `Cell::Empty` behind the last), `iter()` and `format(column)` (the number format, for example `0.00%` or `00000`; empty for an empty cell). Cells beyond the header are there as well; at the end of a row, those with only space in them are left out. `cell.text()` gives any cell as words, `cell.is_blank()` whether it has more than space.
 
-`ReadOptions` says which sheet (the first that is not hidden), which row is the header (the first with something in it; a row by its number; none), the limits, and for CSV what is known of it: `encoding`, `delimiter`, `quote`, `escape`, `country` (`cn`, `jp`: helps to guess an encoding from few letters), `lossy`.
+`ReadOptions` says which sheet (the first that is not hidden), which row is the header (the first with something in it; a row by its number; none), the `limits`, and in `csv: Csv { .. }` what is known of a text file: `encoding: Some("windows-1252".into())`, `delimiter: Some(b';')`, `quote`, `escape`, `country` (`cn`, `jp`: helps to guess an encoding from few letters), `lossy`.
 
 How cells are read:
 
@@ -94,7 +134,7 @@ let file: Vec<u8> = table.finish()?;
 # Ok::<(), office::Error>(())
 ```
 
-`Writer::csv(out, &CsvOptions::default())` writes the same rows as CSV. `out` is any `Write`; it is written from the beginning to the end and need not be a file. Nothing is complete before `finish()`.
+`Writer::csv(out, &CsvOptions::default())?` writes the same as CSV, by the same calls: `sheet` once, whose name is not used and whose columns become the first line, then the rows. The file begins with the mark that tells Excel it is UTF-8 (`mark`). `out` is any `Write`; it is written from the beginning to the end and need not be a file. Nothing is complete before `finish()`.
 
 | `Value` | In a workbook | In a CSV file |
 | --- | --- | --- |
@@ -106,7 +146,7 @@ let file: Vec<u8> = table.finish()?;
 | `Link(text, address)` | A link, for `http`, `https` and `mailto` | The text |
 | `Empty` | Nothing | Nothing |
 
-A `Column` can have `decimals(2)`, `currency()` (shows the code behind the amount), `format("dd/mm/yyyy")` (`"@"` keeps what people type as text), `width(20.0)`, `wrap()` and `choices([…])` (a list to choose from, for sheets people fill in). Without `width`, it is as wide as its longest text among the first thousand rows, from 8 to 60 digits. The header is bold, stays in sight and has filters; `WorkbookOptions` turns that off.
+A `Column` can have `decimals(2)`, `currency()` (shows the code behind the amount), `format("dd/mm/yyyy")` (`"@"` keeps what people type as text), `width(20.0)`, `wrap()` and `choices([…])` (a list to choose from, for sheets people fill in; it is kept in a hidden sheet `_choices`). Without `width`, it is as wide as its longest text among the first thousand rows, from 8 to 60 digits. The header is bold, stays in sight and has filters; `WorkbookOptions` turns that off.
 
 A row with a value that cannot be written gives an error and is left out whole; the next can be written.
 
@@ -160,9 +200,38 @@ let filled: Vec<u8> = template.fill(&order, Vec::new())?;
 # Ok::<(), office::Error>(())
 ```
 
+Every sort of data. Lists may hold lists, and records records:
+
+```rust
+use office::{Data, List, Record, Value};
+
+let photo: Vec<u8> = Vec::new(); // the bytes of a PNG, JPEG or GIF
+let mut customer = Record::new();
+customer.set("name", "Ann").set("city", "Köln");
+let mut serials = List::new(["serial"]);
+serials.push(["A1"]);
+serials.push(["A2"]);
+let mut lines = List::new(["item", "serials"]);
+lines.push([Data::from("Bolt"), serials.into()]);
+let mut order = Record::new();
+order
+    .set("customer", customer)                      // {{customer.city}}
+    .set("lines", lines)                            // {{#lines}}{{item}}{{#serials}}{{serial}}{{/serials}}{{/lines}}
+    .set("photo", Data::Picture(photo.into()))      // {{image:photo}}
+    .set("urgent", true)                            // {{?urgent}}…{{/urgent}}
+    .set("note", None::<String>)                    // nothing
+    .set("due", Data::Value("5 March".into(), Value::Date(jiff::civil::date(2026, 3, 5))));
+```
+
+A `Data::Value` is a text for `{{due}}` and the value, of the same `Value` as above, for `{{due.number}}`: the program writes the text in the language of its reader.
+
 Keep an opened `Template` and fill it as often as you like, from several threads at once: everything that can be prepared is, and parts without a mark are copied as they are packed. `Template::size()` says how many bytes it takes, for a cache.
 
-`Template::problems()` lists all that is wrong with the marks, each with its place; a template with problems is not filled. `Template::fields()` gives the names that are asked for, so that only these need be looked up. `Template::check(&fields)` finds marks for fields that you do not have:
+`Template::problems()` lists all that is wrong with the marks, in the order of the file: `fault`, `mark` (as it stands there) and `place`, which `to_string()` puts in words and `Place` in numbers. A template with problems is not filled.
+
+`Template::fields()` gives the fields that are asked for, so that only these need be looked up: each an `Asked` with its `name` (`customer.city`; without `.number`), its `sort` (`Sort::Flag` where only `{{?}}` asks for it, `Text`, `Value`, `Picture`, `List`) and `within`, the names of the lists that are repeated around it.
+
+`Template::check(&fields)` finds marks for fields that you do not have; it does not say again what `problems()` says. A field is a `Field::Text`, `Value` (a text with a value behind it), `Picture`, `Record(Fields)` or `List(Fields)`:
 
 ```rust
 use office::{Fault, Field, Fields};
@@ -218,22 +287,23 @@ Word, Excel and PowerPoint in all their forms, with macros even if the file call
 
 ## Errors
 
-`Error::code()` never changes once published; the fields say where.
+`Error::code()` never changes once published, `to_string()` adds where. The variants are called as the codes are: `bad_text` is `Error::BadText { line }`.
 
-| Code | When | What to do |
-| --- | --- | --- |
-| `io` | Reading or writing the bytes failed | Try again, as for any file |
-| `wrong_kind` | A whole file of a kind not read here; the `Kind` is with it | Ask for another file, say which it was |
-| `damaged` | Cut off, changed, or not what it says; with the part | Ask for the file again |
-| `too_large` | More than a limit; with which: `parts`, `unpacked`, `texts`, `cell`, `rows`, `columns`, `repeats`, `output` | Refuse the file, or raise that limit |
-| `bad_text`, `open_quote` | A CSV file; with the line | Show the line |
-| `unknown_encoding` | No such encoding, or one that cannot be written | Fix the call |
-| `no_sheet`, `no_header` | No sheet of that name or number; no row that could be the header | Show `sheets()` |
-| `bad_name` | A name no sheet can have, or one there is already | Choose another |
-| `bad_value` | A value that cannot be written; with row, column and why: `number`, `currency`, `long`, `character`, `columns` | Fix the value |
-| `refused` | A template that brings in something from outside; with the part | Ask for a file without |
-| `bad_template` | `fill` on a template with problems; with the first | Show `problems()` |
-| `bad_data` | What is filled in does not fit its mark: a picture that is none, a list as text; with the mark | Fix the data |
+| Code | Holds | When | What to do |
+| --- | --- | --- | --- |
+| `io` | `(std::io::Error)` | Reading or writing the bytes failed | Try again, as for any file |
+| `wrong_kind` | `(Kind)` | A whole file of a kind not read here | Ask for another file, say which it was |
+| `damaged` | `{ part }` | Cut off, changed, or not what it says | Ask for the file again |
+| `too_large` | `(Limit)` | More than a limit: `parts`, `unpacked`, `texts`, `cell`, `rows`, `columns`, `repeats`, `output` | Refuse the file, or raise that limit |
+| `bad_text` | `{ line }` | A CSV file has bytes that are nothing in its encoding | Show the line |
+| `open_quote` | `{ line }` | A CSV file has a quote that is never closed | Show the line |
+| `unknown_encoding` | `(String)` | No such encoding, or one that cannot be written | Fix the call |
+| `no_sheet`, `no_header` | | No sheet of that name or number; no row that could be the header | Show `sheets()` |
+| `bad_name` | `(String)` | A name no sheet can have, or one there is already | Choose another |
+| `bad_value` | `{ row, column, wrong }` | A value that cannot be written: `number`, `currency`, `long`, `character`, `columns` | Fix the value |
+| `refused` | `{ part }` | A template that brings in something from outside | Ask for a file without |
+| `bad_template` | `(Box<Problem>)` | `fill` on a template with problems; the first | Show `problems()` |
+| `bad_data` | `{ mark }` | What is filled in does not fit its mark: a picture that is none, a list as text | Fix the data |
 
 ## Limits
 
@@ -241,12 +311,12 @@ A file from outside may say anything of itself: limits count what really comes o
 
 | Limit | Usual |
 | --- | --- |
-| Rows with something in them; columns | 1048576; 16384 |
-| One cell | 1 MiB |
-| The texts a workbook keeps in one place, which stay in memory while it is read | 128 MiB |
-| All parts that are read, unpacked | 2 GiB |
+| `Limits { rows, columns }`: rows with something in them; columns | 1048576; 16384 |
+| `Limits { cell }`: bytes of one cell | 1 MiB |
+| `Limits { texts }`: the texts a workbook keeps in one place, which stay in memory while it is read | 128 MiB |
+| `Limits { unpacked }`: all parts that are read, unpacked | 2 GiB |
 | Parts of an archive; its size unpacked, for `kind` | 10000; 1 GiB, and 200 times its size |
-| A template unpacked; repeats in one filling; bytes written, unpacked | 256 MiB; 1000000; 1 GiB |
+| `TemplateOptions { unpacked, repeats, output }`: a template unpacked; repeats in one filling; bytes written, unpacked | 256 MiB; 1000000; 1 GiB |
 
 Measured on one core of a laptop (Intel Core i5-12450H, 100000 rows of 10 columns: 4 texts, 4 amounts, a day, a yes or no):
 
