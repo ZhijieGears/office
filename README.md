@@ -81,9 +81,10 @@ fn prices(file: impl std::io::Read + std::io::Seek) -> Result<Vec<String>, Strin
 | `Reader::open(file, &options)` | The table, with its header read |
 | `next()` | The next row that has something in it, or `None` |
 | `header()`, `column(name)` | The names of the columns, trimmed; the place of one |
-| `sheets()`, `current()`, `sheet(pick, header)` | The sheets there are; which one is being read; goes to another, or to the beginning again |
+| `sheets()`, `current()`, `sheet(&pick, header)` | The sheets there are, each with `name` and `hidden`; which one is being read; goes to another, or to the beginning again |
 | `source()` | `Workbook`, or `Csv` with its encoding and delimiter |
-| `merged()` | Cells made one, once all rows are read |
+| `merged()` | Cells made one, once all rows are read: first and last of their `rows` (from 1) and `columns` (from 0) |
+| `into_inner()` | The file back |
 
 The `Row` and its cells live until the next `next()`. A `Row` has `number()` (what a spreadsheet shows at its side; empty rows count), `line()` (where it begins in a CSV file), `is_hidden()`, `len()`, `get(column)` (a `Cell` by value; `Cell::Empty` behind the last), `iter()` and `format(column)` (the number format, for example `0.00%` or `00000`; empty for an empty cell). Cells beyond the header are there as well; at the end of a row, those with only space in them are left out. `cell.text()` gives any cell as words, `cell.is_blank()` whether it has more than space.
 
@@ -146,7 +147,12 @@ let file: Vec<u8> = table.finish()?;
 | `Link(text, address)` | A link, for `http`, `https` and `mailto` | The text |
 | `Empty` | Nothing | Nothing |
 
-A `Column` can have `decimals(2)`, `currency()` (shows the code behind the amount), `format("dd/mm/yyyy")` (`"@"` keeps what people type as text), `width(20.0)`, `wrap()` and `choices([…])` (a list to choose from, for sheets people fill in; it is kept in a hidden sheet `_choices`). Without `width`, it is as wide as its longest text among the first thousand rows, from 8 to 60 digits. The header is bold, stays in sight and has filters; `WorkbookOptions` turns that off.
+A `Column` can have `decimals(2)`, `currency()` (shows the code behind the amount), `format("dd/mm/yyyy")` (`"@"` keeps what people type as text), `width(20.0)`, `wrap()` and `choices([…])` (a list to choose from, for sheets people fill in; it is kept in a hidden sheet `_choices`). Without `width`, it is as wide as its longest text among the first thousand rows, from 8 to 60 digits. The header is bold, stays in sight and has filters.
+
+| Options | Fields, and what they are if not said |
+| --- | --- |
+| `WorkbookOptions` | `freeze: true`, `filter: true` (the header stays in sight, has filters); `level: 3` (how hard it is packed, 1 to 9: more takes twice as long for a twentieth less); `creator` and `created` for the properties of the file, none |
+| `CsvOptions` | `delimiter: b','`; `encoding: "utf-8"`; `mark: true`; `guard: true` |
 
 A row with a value that cannot be written gives an error and is left out whole; the next can be written.
 
@@ -227,7 +233,7 @@ A `Data::Value` is a text for `{{due}}` and the value, of the same `Value` as ab
 
 Keep an opened `Template` and fill it as often as you like, from several threads at once: everything that can be prepared is, and parts without a mark are copied as they are packed. `Template::size()` says how many bytes it takes, for a cache.
 
-`Template::problems()` lists all that is wrong with the marks, in the order of the file: `fault`, `mark` (as it stands there) and `place`, which `to_string()` puts in words and `Place` in numbers. A template with problems is not filled.
+`Template::problems()` lists all that is wrong with the marks, in the order of the file: `fault`, `mark` (as it stands there) and `place`, which `to_string()` puts in words and `Place` in numbers: `Paragraph { part, number }`, `Table { part, table, row, column }`, `Cell { sheet, row, column }` or `Margin { sheet }` (what is printed above and below); a `Part` is the `Document`, a `Header`, a `Footer`, the `Footnotes` or the `Endnotes`. A template with problems is not filled.
 
 `Template::fields()` gives the fields that are asked for, so that only these need be looked up: each an `Asked` with its `name` (`customer.city`; without `.number`), its `sort` (`Sort::Flag` where only `{{?}}` asks for it, `Text`, `Value`, `Picture`, `List`) and `within`, the names of the lists that are repeated around it.
 
@@ -283,7 +289,7 @@ assert_eq!(Kind::Docx.extension(), "docx");
 # Ok::<(), office::Error>(())
 ```
 
-Word, Excel and PowerPoint in all their forms, with macros even if the file calls itself something else, those of 1997 to 2003, OpenDocument, `Locked` (under a password), `Zip` and `Other`. `media_type()` gives the type for the web. At most the directory and two small parts of an archive are read.
+Word, Excel and PowerPoint in all their forms, with macros even if the file calls itself something else, those of 1997 to 2003, OpenDocument, `Locked` (under a password), `Zip` and `Other`. `media_type()` gives the type for the web, `is_old()` whether it is of 1997 to 2003. At most the directory and two small parts of an archive are read.
 
 ## Errors
 

@@ -635,3 +635,49 @@ fn a_filled_file_can_be_a_template_again() {
     let out = second.fill(&sample(), Vec::new()).unwrap();
     assert!(has(&out, "word/media/filled0-1.png") && has(&out, "word/media/filled1-1.png"));
 }
+
+#[test]
+fn notes_are_filled_and_their_problems_said() {
+    let link = |name: &str| {
+        format!("<Relationship Id=\"{name}\" Type=\"{RELATIONS}/{name}\" Target=\"{name}.xml\"/>")
+    };
+    let made = file("<w:p/>", "<w:p/>", &(link("footnotes") + &link("endnotes")));
+    let open = |text: &str| {
+        let notes = |name: &str| {
+            format!(
+                "<w:{name}s {W}><w:{name}>{}</w:{name}></w:{name}s>",
+                p(text)
+            )
+        };
+        let mut parts: Vec<(&str, Vec<u8>)> = Vec::new();
+        for name in [
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "word/document.xml",
+            "word/_rels/document.xml.rels",
+            "word/header1.xml",
+        ] {
+            parts.push((name, part(&made, name).into_bytes()));
+        }
+        parts.push(("word/footnotes.xml", notes("footnote").into_bytes()));
+        parts.push(("word/endnotes.xml", notes("endnote").into_bytes()));
+        let parts: Vec<(&str, &[u8])> = parts.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+        Template::open(&zip(&parts), &TemplateOptions::default()).unwrap()
+    };
+    let out = open("{{name}}").fill(&sample(), Vec::new()).unwrap();
+    for name in ["word/footnotes.xml", "word/endnotes.xml"] {
+        assert!(part(&out, name).contains(">Ann</w:t>"), "{name}");
+    }
+    let problems = open("{{name")
+        .problems()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        problems,
+        [
+            "unfinished: {{name in footnotes, paragraph 1",
+            "unfinished: {{name in endnotes, paragraph 1"
+        ]
+    );
+}
