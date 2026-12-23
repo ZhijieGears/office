@@ -263,21 +263,29 @@ impl Edit {
 
     /// Writes the changed file.
     pub fn save<W: Write>(&self, out: W) -> Result<W, Error> {
-        let mut new: HashMap<String, Vec<u8>> = HashMap::new();
+        let mut new = New::default();
         let mut gone: Vec<String> = Vec::new();
         let mut types: Vec<String> = Vec::new();
         let of = |kind: &str| {
             let found = self.relations.iter().find(|r| r.kind == kind && !r.outside);
             found.map(|r| r.target.clone())
         };
-        let styles_part = of("styles").filter(|p| self.directory.find(p).is_some());
-        let mut styles = match &styles_part {
-            Some(part) => Some(Styles::new(self.whole(part)?).ok_or_else(|| Error::damaged(part))?),
-            None => None,
-        };
-        let changed = self.sheets.iter().any(|s| !s.changes.is_empty());
         // Names that no part has yet.
         let tag = self.tag();
+        let styles_part = of("styles").filter(|p| self.directory.find(p).is_some());
+        let mut styles = match &styles_part {
+            Some(part) => {
+                let bytes = self.whole(part)?;
+                Tree::parse(bytes.clone()).ok_or_else(|| Error::damaged(part))?;
+                Styles::new(bytes)
+            }
+            None => None,
+        };
+        // Programs that care for no looks write none.
+        if styles.is_none() {
+            styles = Styles::new(LOOKS.to_vec());
+        }
+        let changed = self.sheets.iter().any(|s| !s.changes.is_empty());
         for (n, sheet) in self.sheets.iter().enumerate() {
             let Some(bytes) = &sheet.bytes else {
                 continue;
@@ -296,22 +304,28 @@ impl Edit {
                     &mut types,
                 )?;
             }
-            new.insert(key(&sheet.part), bytes);
-        }
-        if let (Some(part), Some(styles)) = (&styles_part, &styles)
-            && styles.changed()
-        {
-            new.insert(key(part), styles.tree.written());
+            new.put(&sheet.part, bytes);
         }
         let mut listed = self.whole(TYPES)?;
+        let relations_part = relations_of(&self.main);
+        let mut relations = self.whole(&relations_part)?;
+        if let Some(styles) = styles.filter(Styles::changed) {
+            let part = styles_part.unwrap_or_else(|| {
+                let part = format!("xl/{tag}-styles.xml");
+                types.push(format!("<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"));
+                let line = format!("<Relationship Id=\"{tag}s\" Type=\"{OFFICE}/styles\" Target=\"/{part}\"/>");
+                relations = package::add(Some(&relations), &[line], String::new);
+                part
+            });
+            new.put(&part, styles.tree.written());
+        }
         if changed {
             // Formulas are reckoned anew when the file is opened, and the order they were reckoned in is found anew.
             let tree = Tree::parse(self.whole(&self.main)?);
             let mut tree = tree.ok_or_else(|| Error::damaged(&self.main))?;
             book::reckon(&mut tree);
-            new.insert(key(&self.main), tree.written());
+            new.put(&self.main, tree.written());
             if let Some(chain) = of("calcChain") {
-                let name = relations_of(&self.main);
                 let without = |bytes: Vec<u8>, name: &str, is: &dyn Fn(xml::Tag<'_>) -> bool| {
                     let mut tree = Tree::parse(bytes).ok_or_else(|| Error::damaged(name))?;
                     for id in tree.all(0) {
@@ -321,22 +335,25 @@ impl Edit {
                     }
                     Ok::<_, Error>(tree.written())
                 };
-                let relations = without(self.whole(&name)?, &name, &|t| {
+                relations = without(relations, &relations_part, &|t| {
                     t.text(b"Type").is_some_and(|k| k.ends_with("/calcChain"))
                 })?;
                 listed = without(listed, TYPES, &|t| {
                     t.text(b"PartName").is_some_and(|p| key(&p) == key(&chain))
                 })?;
-                new.insert(key(&name), relations);
                 gone.push(key(&chain));
             }
         }
+        new.put(&relations_part, relations);
         let lower = String::from_utf8_lossy(&listed).to_ascii_lowercase();
-        if types.iter().any(|t| t.contains("vml")) && lower.contains("extension=\"vml\"") {
-            types.retain(|t| !t.contains("Extension=\"vml\""));
+        types.push(package::RELATIONS.to_owned());
+        for end in ["vml", "rels"] {
+            if lower.contains(&format!("extension=\"{end}\"")) {
+                types.retain(|t| !t.contains(&format!("Extension=\"{end}\"")));
+            }
         }
         types.dedup();
-        new.insert(key(TYPES), package::add(Some(&listed), &types, String::new));
+        new.put(TYPES, package::add(Some(&listed), &types, String::new));
         let mut zip = zip::Writer::new(out, 6);
         let mut stream = Stream::new(Cursor::new(self.file.as_slice()), self.unpacked);
         let pack = |bytes: &[u8]| zip::pack(&mut Compress::new(Compression::new(3), false), bytes);
@@ -344,7 +361,7 @@ impl Edit {
             if entry.name.ends_with('/') || gone.contains(&key(&entry.name)) {
                 continue;
             }
-            if let Some(bytes) = new.remove(&key(&entry.name)) {
+            if let Some((_, bytes)) = new.0.remove(&key(&entry.name)) {
                 zip.packed(&entry.name, &pack(&bytes)?)?;
                 continue;
             }
@@ -356,9 +373,7 @@ impl Edit {
             };
             zip.packed(&entry.name, &packed)?;
         }
-        let mut rest: Vec<(String, Vec<u8>)> = new.into_iter().collect();
-        rest.sort();
-        for (name, bytes) in rest {
+        for (_, (name, bytes)) in new.0 {
             zip.packed(&name, &pack(&bytes)?)?;
         }
         zip.finish()
@@ -384,7 +399,7 @@ impl Edit {
         sheet: &Sheet,
         tag: &str,
         bytes: &mut Vec<u8>,
-        new: &mut HashMap<String, Vec<u8>>,
+        new: &mut New,
         types: &mut Vec<String>,
     ) -> Result<(), Error> {
         let of = |kind: &str| {
@@ -407,10 +422,10 @@ impl Edit {
                 with_notes(tree, &sheet.notes).ok_or_else(|| Error::damaged(&part))?;
             // Those that take the place of others have their box already.
             fresh.retain(|(row, column, _)| !known.contains(&(*row, *column)));
-            new.insert(key(&part), after);
+            new.put(&part, after);
         } else {
             let part = format!("xl/{tag}-comments.xml");
-            new.insert(part.clone(), behind::comments(&sheet.notes));
+            new.put(&part, behind::comments(&sheet.notes));
             types.push(format!("<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>"));
             relate(&format!("{tag}c"), "comments", &part);
         }
@@ -436,11 +451,11 @@ impl Edit {
             let end = shapes.rfind("</").ok_or_else(|| Error::damaged(&part))?;
             let (before, close) = shapes.split_at_checked(end).unwrap_or_default();
             let all = [before.as_bytes(), &boxes, close.as_bytes()].concat();
-            new.insert(key(&part), all);
+            new.put(&part, all);
         } else {
             let part = format!("xl/drawings/{tag}.vml");
             let (boxes, _) = behind::boxes(1, &sheet.notes);
-            new.insert(part.clone(), boxes);
+            new.put(&part, boxes);
             types.push("<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>".to_owned());
             let id = format!("{tag}v");
             relate(&id, "vmlDrawing", &part);
@@ -458,11 +473,26 @@ impl Edit {
                 format!("{HEAD}<Relationships xmlns=\"{PACKAGE}/relationships\"></Relationships>")
             };
             let after = package::add(before.as_deref(), &relations, empty);
-            new.insert(key(&name), after);
+            new.put(&name, after);
         }
         Ok(())
     }
 }
+
+/// Parts that are written anew, by the names that tell them apart, with the names they get.
+#[derive(Default)]
+struct New(BTreeMap<String, (String, Vec<u8>)>);
+
+impl New {
+    fn put(&mut self, part: &str, bytes: Vec<u8>) {
+        self.0.insert(key(part), (part.to_owned(), bytes));
+    }
+}
+
+/// The least a workbook says of looks, for one that says nothing.
+const LOOKS: &[u8] = b"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font></fonts>\
+<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>\
+<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs></styleSheet>";
 
 /// What a sheet has behind the boxes of its notes (ISO/IEC 29500-1 18.3.1.99).
 const BEHIND: [&[u8]; 8] = [

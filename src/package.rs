@@ -91,6 +91,9 @@ pub(crate) struct Types {
     ends: Vec<(String, String)>,
 }
 
+/// What parts with relations are, for files that say it only of those they have.
+pub(crate) const RELATIONS: &str = "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>";
+
 pub(crate) const TYPES: &str = "[Content_Types].xml";
 
 impl Types {

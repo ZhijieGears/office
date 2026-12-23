@@ -375,6 +375,10 @@ impl Template {
                 types.push(line);
             }
         }
+        let known = String::from_utf8_lossy(&self.types).to_ascii_lowercase();
+        if !known.contains("extension=\"rels\"") {
+            types.push(package::RELATIONS.to_owned());
+        }
         zip.part(TYPES, &package::add(Some(&self.types), &types, String::new))?;
         zip.finish()
     }

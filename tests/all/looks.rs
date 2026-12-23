@@ -476,3 +476,52 @@ fn a_text_file_has_only_the_values() {
     let text = String::from_utf8(w.finish().unwrap()).unwrap();
     assert_eq!(text, "\u{FEFF}a,b\r\n6,6\r\n,6\r\n");
 }
+
+#[test]
+fn every_kind_of_chart_is_drawn() {
+    let mut w = Writer::workbook(Vec::new(), &WorkbookOptions::default()).unwrap();
+    let kinds = [
+        ChartKind::Columns,
+        ChartKind::Bars,
+        ChartKind::Lines,
+        ChartKind::Areas,
+        ChartKind::Pie,
+    ];
+    let mut charts = Vec::new();
+    for (n, kind) in kinds.into_iter().enumerate() {
+        for stacked in [false, true] {
+            charts.push(Chart {
+                kind,
+                title: format!("{kind:?} {stacked}"),
+                values: vec![1, 2],
+                stacked,
+                at: Some((1 + n as u32 * 12, 4 + usize::from(stacked) * 6)),
+                size: Some((360, 220)),
+                ..Chart::default()
+            });
+        }
+    }
+    let sheet = SheetOptions {
+        charts,
+        ..SheetOptions::from("All")
+    };
+    w.sheet(
+        sheet,
+        vec![Column::new("Day"), Column::new("In"), Column::new("Out")],
+    )
+    .unwrap();
+    for n in 1..=5_i8 {
+        w.row([
+            Value::Date(date(2026, 1, n)),
+            Value::Int(i64::from(n) * 3),
+            Value::Int(20 - i64::from(n) * 2),
+        ])
+        .unwrap();
+    }
+    let file = w.finish().unwrap();
+    assert!(part(&file, "xl/charts/chart3.xml").contains("<c:barDir val=\"bar\"/>"));
+    assert!(part(&file, "xl/charts/chart1.xml").contains("<c:cat><c:numRef><c:f>'All'!$A$2:$A$6"));
+    if let Ok(folder) = std::env::var("OFFICE_SAMPLES") {
+        std::fs::write(format!("{folder}/charts.xlsx"), &file).unwrap();
+    }
+}

@@ -493,31 +493,41 @@ A file from outside may say anything of itself: limits count what really comes o
 | Parts of an archive; its size unpacked, for `kind` | 10000; 1 GiB, and 200 times its size |
 | `TemplateOptions { unpacked, repeats, output }`: a template unpacked; repeats in one filling; bytes written, unpacked | 256 MiB; 1000000; 1 GiB |
 
-Measured on one core of a laptop (Intel Core i5-12450H, 100000 rows of 10 columns: 4 texts, 4 amounts, a day, a yes or no):
+Measured on one core of a laptop (Intel Core i5-12450H, 100000 rows of 10 columns: 4 texts, 4 amounts, a day, a yes or no), and with a million rows ten times as long in the same memory:
 
 | | Time | Memory at most |
 | --- | --- | --- |
-| Read `.xlsx`, 6 MB | 0.09 s | 4 MB, and the shared texts of the file |
+| Read `.xlsx`, 6 MB | 0.10 s | 4 MB, and the shared texts of the file |
 | Write `.xlsx` | 0.19 s | 5 MB |
-| Read `.csv`, 15 MB | 0.02 s | 4 MB |
-| Write `.csv` | 0.05 s | 4 MB |
+| Read `.csv`, 15 MB; write it | 0.02 s; 0.04 s | 4 MB |
+| Read 60000 such rows of `.xls`, of `.ods` | 0.07 s; 0.35 s | Twice the file, 11 MB; 7 MB |
+| Mark 1000 cells of those 100000 rows (`Edit`) | EDIT_TIME | 160 MB |
 | Open a template of two sheets or two pages | 0.0005 s | about its size |
 | Fill in a Word quote of 5 lines; of 5000 lines | 0.001 s; 0.011 s | 1 MB, and the data |
 | Fill in an Excel sheet with 100000 lines of 6 cells | 0.26 s | 1 MB, and the data |
+| Text of a Word file of 3000 paragraphs and a table of 5000 cells | 0.007 s | 9 MB |
+| Lock and unlock 7 MB | 0.07 s | 30 MB |
+
+## What was tried
+
+TRIED
+
+**Never tried**: Microsoft Office itself, on any system, WPS Office and Google Sheets; Windows, macOS and `aarch64`; how a screen reader finds its way in what is written; `.xls` with letters of East Asia before Excel 97; OpenDocument sheets by other programs than LibreOffice.
 
 ## Why not other libraries
 
 | For | Looked at | Why not |
 | --- | --- | --- |
-| Reading `.xlsx` | calamine 0.40 | Three times slower on the same files; no bound on what a hostile file unpacks to |
-| Writing `.xlsx` | rust_xlsxwriter 0.107 | Three times slower with constant memory; needs temporary files and all sheets until the end |
+| Reading workbooks | calamine 0.40 | Three times slower on the same `.xlsx`; no bound on what a hostile file unpacks to, does not tell hidden rows and columns |
+| Writing `.xlsx` | rust_xlsxwriter 0.107 | Knows more of Excel, such as sparklines and more charts; three times slower with constant memory, and needs temporary files and all sheets until the end |
 | CSV | csv 1.4 | As fast; finds out neither encoding nor delimiter, counts no rows people would count |
 | Encodings | chardetng 1.0, encoding_rs 0.8 | Used |
+| Text of documents | undoc 0.30, office_oxide 0.1, docx-rs 0.4 | Give only finished Markdown, or no foot- and endnotes; nothing of tracked changes or what a comment is about |
 | Word templates | docx-templating 1.0, docx-templater 0.1 | Good at text and rows; no pictures |
 | | docx-handlebars 0.3 | People must type a program (Handlebars) into their file; no bound on what a file unpacks to |
 | | docxtpl-rs 1.3, docxtplrs 0.3 | LGPL; the marks are a programming language (Jinja) |
 | Excel templates | xlsx-handlebars 0.2, doc-template-engine 0.1 | When rows are repeated, conditional formats and validations stay behind |
-| | bloomcast-core 0.1 alpha | No pictures in sheets yet |
+| Passwords | aes 0.9, sha2 0.11 | Used |
 
 ## Licence
 

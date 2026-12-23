@@ -209,3 +209,33 @@ fn what_nobody_would_see_or_excel_would_call_broken_is_refused() {
         "too_large: unpacked"
     );
 }
+
+/// A workbook without looks, and without a word on what parts with relations are.
+#[test]
+fn a_bare_workbook_gets_what_it_lacks() {
+    let red = Style {
+        fill: Some(0xFF_0000),
+        ..Style::default()
+    };
+    let bare_types = crate::common::TYPES.replace("Extension=\"rels\"", "Extension=\"bin\"");
+    let book = book("<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>", "");
+    let names = [
+        "_rels/.rels",
+        "xl/workbook.xml",
+        "xl/_rels/workbook.xml.rels",
+        "xl/s.xml",
+        "xl/t.xml",
+    ];
+    let parts: Vec<(&str, String)> = names.iter().map(|n| (*n, part(&book, n))).collect();
+    let mut all = vec![("[Content_Types].xml", bare_types.as_bytes())];
+    all.extend(parts.iter().map(|(n, b)| (*n, b.as_bytes())));
+    let after = edited(zip(&all), |e| {
+        e.mark("S", 1, 0, &red, Some("why?")).unwrap();
+        e.set("S", 1, 1, Value::Date(date(2026, 1, 2))).unwrap();
+    });
+    assert_eq!(read(after.clone(), &bare()).unwrap(), ["1: 1 | 2026-01-02"]);
+    let types = part(&after, "[Content_Types].xml");
+    assert!(types.contains("Extension=\"rels\"") && types.contains("Extension=\"vml\""));
+    assert!(part(&after, "xl/edited0-styles.xml").contains("FFFF0000"));
+    assert!(part(&after, "xl/_rels/workbook.xml.rels").contains("/xl/edited0-styles.xml"));
+}
