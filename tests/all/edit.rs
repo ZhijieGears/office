@@ -387,3 +387,58 @@ fn notes_in_two_sheets() {
     assert_eq!(types.matches("Extension=\"vml\"").count(), 1, "{types}");
     assert_eq!(types.matches("comments+xml").count(), 2);
 }
+
+/// Rows are put in front of, between and behind those that are there, whichever of them say their number and whatever prefix they have.
+#[test]
+fn rows_go_where_they_belong() {
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let cell = |n: u32| format!("<c><v>{n}</v></c>");
+    let sheet = format!(
+        "<?xml version=\"1.0\"?><worksheet xmlns=\"{main}\"><sheetData>\
+         <row r=\"2\">{}</row><row>{}</row><g:row xmlns:g=\"{main}\" r=\"6\"><g:c r=\"A6\"><g:v>6</g:v></g:c></g:row>\
+         <g:row xmlns:g=\"urn:x\" r=\"7\">{}</g:row><row r=\"8\"/><row r=\"9\">{}</row></sheetData></worksheet>",
+        cell(2),
+        cell(3),
+        cell(7),
+        cell(9)
+    );
+    let file = crate::common::parts(sheet.as_bytes(), b"<sst/>");
+    let there = ["2: 2", "3: 3", "6: 6", "9: 9"];
+    assert_eq!(read(file.clone(), &bare()).unwrap(), there);
+    let after = |rows: &[u32]| {
+        let file = edited(file.clone(), |e| {
+            for row in rows {
+                e.set("S", *row, 1, Value::Int(1)).unwrap();
+            }
+        });
+        read(file, &bare()).unwrap()
+    };
+    let [two, three, six, nine] = there;
+    let (one, five) = ("1: - | 1", "5: - | 1");
+    assert_eq!(after(&[1]), [one, two, three, six, nine]);
+    assert_eq!(after(&[5]), [two, three, five, six, nine]);
+    assert_eq!(
+        after(&[6, 8, 12]),
+        [two, three, "6: 6 | 1", "8: - | 1", nine, "12: - | 1"]
+    );
+    assert_eq!(after(&[3, 9]), [two, "3: 3 | 1", six, "9: 9 | 1"]);
+}
+
+/// In a sheet whose rows stand in no order, or in one another, a new row has no place.
+#[test]
+fn rows_in_disorder_are_refused() {
+    for rows in [
+        "<row r=\"3\"/><row r=\"2\"/>",
+        "<row r=\"3\"/><row r=\"3\"/>",
+        "<row r=\"x\"/>",
+        "<row r=\"1\"><c r=\"A1\"><row r=\"2\"/></c></row>",
+    ] {
+        let mut edit = Edit::open(book(rows, ""), MOST).unwrap();
+        let mut done = Ok(());
+        for row in 1..5 {
+            done = done.and_then(|()| edit.set("S", row, 0, Value::Int(1)));
+        }
+        let done = done.and_then(|()| edit.save(Vec::new()).map(drop));
+        assert_eq!(done.unwrap_err().to_string(), "damaged: xl/s.xml", "{rows}");
+    }
+}

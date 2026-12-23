@@ -255,7 +255,6 @@ impl<R: Read + Seek> Scan<R> {
         let from = self.at + open.len();
         self.found = (from, from + end);
         self.at = from + end + close.len();
-        self.guide.count(false);
         true
     }
 
@@ -278,11 +277,13 @@ impl<R: Read + Seek> Scan<R> {
     }
 
     /// Goes on behind a tag that was read from `rest`, and is so long.
-    pub fn pass(&mut self, bytes: usize, opens: bool) {
+    pub fn pass(&mut self, bytes: usize) {
         self.at = (self.at + bytes).min(self.end);
-        if opens {
-            self.guide.count(true);
-        }
+    }
+
+    /// Takes note of an element that was opened or closed by [`Scan::pass`] or [`Scan::between`].
+    pub fn count(&mut self, opens: bool) {
+        self.guide.count(opens);
     }
 
     pub fn bytes(&self) -> &[u8] {

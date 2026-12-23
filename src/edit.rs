@@ -14,7 +14,7 @@ use crate::kind::{self, Kind};
 use crate::package::{self, Relations, TYPES, relations_of};
 use crate::read::{column as column_of, letters as begin};
 use crate::scan::Scan;
-use crate::tree::{Piece, Tree, Walk, one_way, tag};
+use crate::tree::{Piece, Span, Tree, Walk, one_way, tag};
 use crate::write::behind::{self, Note, behind, is_among};
 use crate::write::{
     HEAD, LINKS, OFFICE, PACKAGE, ROWS, Style, TEXT, Value, characters, formats, kept, leads,
@@ -73,6 +73,13 @@ struct Found {
     links: usize,
     /// What stands before the names of its elements.
     prefix: String,
+    /// The tag its rows stand in, and the one that closes it: empty where the first does both.
+    data: (Span, Span),
+    /// Its rows: their numbers, where they begin, and whether they say their number themselves.
+    rows: Vec<(u32, usize, bool)>,
+    /// What the prefixes stand for where its rows begin.
+    guide: Guide,
+    dimension: Option<Span>,
     /// How many bytes are behind its rows.
     behind: usize,
     /// The part with the boxes of its notes, by the number of its relation.
@@ -589,6 +596,7 @@ impl Found {
         let mut guide = Guide::new(Whose::Same);
         guide.apart = true;
         let mut walk = Walk::default();
+        let mut row = 0;
         loop {
             let span = match walk.own(&bytes, &mut guide)? {
                 Piece::Tag(span) => span,
@@ -602,9 +610,26 @@ impl Found {
                     let name = String::from_utf8_lossy(tag.name());
                     found.prefix = name.trim_end_matches("worksheet").to_owned();
                 }
-                b"sheetData" if tag.closes() || tag.empty() => {
-                    found.behind = bytes.len() - walk.at;
+                b"sheetData" => {
+                    if tag.closes() || tag.empty() {
+                        found.behind = bytes.len() - walk.at;
+                    }
+                    if tag.closes() {
+                        found.data.1 = span;
+                    } else {
+                        found.data = (span, Span::default());
+                        found.guide = guide.clone();
+                    }
                 }
+                b"row" if !tag.closes() => {
+                    let said = tag.get(b"r").map(digits);
+                    let number = said.unwrap_or(Some(row + 1)).filter(|n| *n > row)?;
+                    row = number;
+                    found
+                        .rows
+                        .push((number, span.range().start, said.is_some()));
+                }
+                b"dimension" if !tag.closes() => found.dimension = Some(span),
                 b"f" => {
                     if matches!(tag.get(b"t"), Some(b"array" | b"dataTable"))
                         && let Some((first, last)) = area().filter(|(first, last)| first != last)
@@ -612,6 +637,7 @@ impl Found {
                         found.arrays.add(first, last);
                     }
                 }
+                b"c" if !tag.closes() && !tag.empty() => walk.value(&bytes, &mut guide),
                 b"mergeCell" => {
                     if let Some(((top, left), (bottom, right))) = area() {
                         // All but the first cell.
@@ -849,7 +875,7 @@ impl Sheet {
         Ok(lines)
     }
 
-    /// Goes through the sheet once and writes it with its changes.
+    /// Writes the sheet with its changes: what is between the rows that change is copied.
     fn rewrite(
         &self,
         found: &Found,
@@ -860,108 +886,78 @@ impl Sheet {
         let (bytes, prefix) = (found.bytes.as_slice(), found.prefix.as_str());
         let mut out = Vec::with_capacity(bytes.len() + self.changes.len() * 80);
         let mut changes = self.changes.iter().peekable();
-        let mut guide = Guide::new(Whose::Same);
-        guide.apart = true;
-        let mut walk = Walk::default();
         let mut rows = Rows {
             part: &self.part,
             found,
             lost: HashMap::new(),
             left: most,
         };
-        let mut row = 0;
         let mut copied = 0;
-        loop {
-            let from = walk.at;
-            let piece = walk.own(bytes, &mut guide).ok_or_else(broken)?;
-            let Piece::Tag(span) = piece else {
-                if piece == Piece::End {
-                    break;
-                }
-                continue;
-            };
+        // What stands there twice or in another order than it should cannot be copied.
+        let between = |from: usize, to: usize| bytes.get(from..to).ok_or_else(broken);
+        if let Some(span) = found.dimension {
+            // Programs that trust it would not see what stands beyond.
             let tag = tag(bytes, span);
-            match (tag.local(), tag.closes()) {
-                (b"dimension", false) => {
-                    // Programs that trust it would not see what stands beyond.
-                    let said = tag.get(b"ref").and_then(area);
-                    if let Some((first, last)) = said {
-                        let grown = self.grown(first, last);
-                        out.extend_from_slice(bytes.get(copied..from).unwrap_or_default());
-                        out.extend_from_slice(
-                            format!("<{prefix}dimension ref=\"{grown}\"").as_bytes(),
-                        );
-                        out.extend_from_slice(if tag.empty() { b"/>" } else { b">" });
-                        copied = walk.at;
-                    }
-                }
-                (b"sheetData", closes) if closes || tag.empty() => {
-                    out.extend_from_slice(bytes.get(copied..from).unwrap_or_default());
-                    if tag.empty() {
-                        out.extend_from_slice(format!("<{prefix}sheetData>").as_bytes());
-                    }
-                    while let Some((number, _)) = changes.peek().map(|(p, _)| **p) {
-                        rows.fresh(number, &mut changes, styles.as_deref_mut(), &mut out)?;
-                    }
-                    out.extend_from_slice(format!("</{prefix}sheetData>").as_bytes());
-                    copied = walk.at;
-                }
-                (b"row", false) => {
-                    let number = tag.number(b"r").unwrap_or(row + 1);
-                    if number <= row {
-                        return Err(broken());
-                    }
-                    row = number;
-                    let next = changes.peek().map(|((r, _), _)| *r);
-                    // A row without its number would be another once one is put before it.
-                    let touched = next.is_some_and(|n| n <= row)
-                        || tag.get(b"r").is_none()
-                        || !rows.lost.is_empty();
-                    if !touched {
-                        continue;
-                    }
-                    out.extend_from_slice(bytes.get(copied..from).unwrap_or_default());
-                    while let Some((before, _)) = changes.peek().map(|(p, _)| **p) {
-                        if before >= row {
-                            break;
-                        }
-                        rows.fresh(before, &mut changes, styles.as_deref_mut(), &mut out)?;
-                    }
-                    out.extend_from_slice(format!("<{prefix}row r=\"{row}\"").as_bytes());
-                    for (name, value) in tag.attributes() {
-                        // `spans` says how far the row went.
-                        if !matches!(name, b"r" | b"spans") {
-                            attribute(name, value, &mut out);
-                        }
-                    }
-                    out.push(b'>');
-                    if tag.empty() {
-                        rows.rest(
-                            (row, usize::MAX),
-                            None,
-                            &mut changes,
-                            styles.as_deref_mut(),
-                            &mut out,
-                        )?;
-                    } else {
-                        let look = tag.yes(b"customFormat", false);
-                        let look = tag.number(b"s").filter(|_| look);
-                        let walks = (&mut walk, &mut guide);
-                        rows.old(
-                            (row, look),
-                            walks,
-                            &mut changes,
-                            styles.as_deref_mut(),
-                            &mut out,
-                        )?;
-                    }
-                    out.extend_from_slice(format!("</{prefix}row>").as_bytes());
-                    copied = walk.at;
-                }
-                _ => {}
+            if let Some((first, last)) = tag.get(b"ref").and_then(area) {
+                let grown = self.grown(first, last);
+                out.extend_from_slice(between(copied, span.range().start)?);
+                copied = span.range().end;
+                out.extend_from_slice(format!("<{prefix}dimension ref=\"{grown}\"").as_bytes());
+                out.extend_from_slice(if tag.empty() { b"/>" } else { b">" });
             }
         }
-        out.extend_from_slice(bytes.get(copied..).unwrap_or_default());
+        let mut guide = found.guide.clone();
+        for (row, at, said) in &found.rows {
+            let next = changes.peek().map(|((r, _), _)| *r);
+            // A row without its number would be another once one is put before it.
+            if *said && next.is_none_or(|n| n > *row) && rows.lost.is_empty() {
+                continue;
+            }
+            let mut walk = Walk { at: *at };
+            let Some(Piece::Tag(span)) = walk.own(bytes, &mut guide) else {
+                return Err(broken());
+            };
+            let tag = tag(bytes, span);
+            out.extend_from_slice(between(copied, *at)?);
+            while let Some((before, _)) = changes.peek().map(|(p, _)| **p).filter(|p| p.0 < *row) {
+                rows.fresh(before, &mut changes, styles.as_deref_mut(), &mut out)?;
+            }
+            out.extend_from_slice(format!("<{prefix}row r=\"{row}\"").as_bytes());
+            for (name, value) in tag.attributes() {
+                // `spans` says how far the row went.
+                if !matches!(name, b"r" | b"spans") {
+                    attribute(name, value, &mut out);
+                }
+            }
+            out.push(b'>');
+            let look = tag.yes(b"customFormat", false);
+            let look = tag.number(b"s").filter(|_| look);
+            let styles = styles.as_deref_mut();
+            if tag.empty() {
+                let end = (*row, usize::MAX);
+                rows.rest(end, look, &mut changes, styles, &mut out)?;
+            } else {
+                let walks = (&mut walk, &mut guide);
+                rows.old((*row, look), walks, &mut changes, styles, &mut out)?;
+            }
+            out.extend_from_slice(format!("</{prefix}row>").as_bytes());
+            copied = walk.at;
+        }
+        let (first, last) = found.data;
+        if changes.peek().is_some() {
+            let alone = last.is_empty();
+            let at = if alone { first } else { last };
+            out.extend_from_slice(between(copied, at.range().start)?);
+            copied = at.range().end;
+            if alone {
+                out.extend_from_slice(format!("<{prefix}sheetData>").as_bytes());
+            }
+            while let Some((number, _)) = changes.peek().map(|(p, _)| **p) {
+                rows.fresh(number, &mut changes, styles.as_deref_mut(), &mut out)?;
+            }
+            out.extend_from_slice(format!("</{prefix}sheetData>").as_bytes());
+        }
+        out.extend_from_slice(between(copied, bytes.len())?);
         Ok(out)
     }
 

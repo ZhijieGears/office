@@ -107,6 +107,26 @@ impl Walk {
         }
     }
 
+    /// Goes over what is in a cell whose tag was just read, if that is one value or text and nothing else, as in nearly every cell.
+    #[cfg(feature = "edit")]
+    pub fn value(&mut self, bytes: &[u8], guide: &mut Guide) {
+        if !guide.bare() {
+            return;
+        }
+        let rest = bytes.get(self.at..).unwrap_or_default();
+        let forms: [(&[u8], &[u8]); 2] = [(b"<v>", b"</v></c>"), (b"<is><t>", b"</t></is></c>")];
+        for (open, shut) in forms {
+            if let Some(inside) = rest.strip_prefix(open)
+                && let Some(end) = memchr::memchr(b'<', inside)
+                && inside.get(end..).is_some_and(|b| b.starts_with(shut))
+            {
+                self.at += open.len() + end + shut.len();
+                guide.count(false);
+                return;
+            }
+        }
+    }
+
     /// Goes to the end of an element whose first tag was read.
     pub fn over(&mut self, bytes: &[u8], first: Tag<'_>) -> Option<()> {
         let mut deep = u32::from(!first.empty());

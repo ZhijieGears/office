@@ -301,13 +301,13 @@ impl<R: Read + Seek> Book<R> {
         let mut next = 0;
         let row = self.row;
         loop {
-            if let Some((head, len)) = Head::usual(self.scan.rest(), row)
-                && self.scan.bare()
+            if self.scan.bare()
+                && let Some((head, len)) = Head::usual(self.scan.rest(), row)
             {
-                self.scan.pass(len, !head.empty);
+                self.scan.pass(len);
                 next = head.column + 1;
                 if !head.empty {
-                    self.cell(line, head)?;
+                    self.cell(line, head, false)?;
                 }
                 continue;
             }
@@ -335,7 +335,7 @@ impl<R: Read + Seek> Book<R> {
                             }
                             next = head.column + 1;
                             if !head.empty {
-                                self.cell(line, head)?;
+                                self.cell(line, head, true)?;
                             }
                         }
                         (b"row", true) => return Ok(()),
@@ -348,37 +348,16 @@ impl<R: Read + Seek> Book<R> {
         }
     }
 
-    fn cell(&mut self, line: &mut Line, head: Head) -> Result<(), Error> {
-        let Head {
-            column,
-            mut kind,
-            style,
-            empty: _,
-        } = head;
-        self.value.clear();
-        // As nearly every program writes it; anything else is read tag by tag.
-        let plain = match kind {
-            Holds::Inline => self.scan.between(b"<is><t>", b"</t></is></c>"),
-            Holds::Number
-            | Holds::Shared
-            | Holds::Text
-            | Holds::Bool
-            | Holds::Error
-            | Holds::Date => self.scan.between(b"<v>", b"</v></c>"),
-        };
-        if plain && !xml::unescape(self.scan.bytes(), &mut self.value) {
-            return Err(self.scan.stream.damaged());
-        }
+    /// Reads tag by tag what is in a cell. Gives what it holds: a text of its own may stand there though its type says otherwise.
+    fn parts(&mut self, line: &mut Line, column: usize, kind: Holds) -> Result<Holds, Error> {
+        let mut kind = kind;
         // A text of its own, beside or instead of the value.
         let mut own: Option<String> = None;
-        let mut valued = plain;
+        let mut valued = false;
         let mut inside = false;
         let mut wanted = Wanted::Nothing;
         let mut formula = None;
         loop {
-            if plain {
-                break;
-            }
             match self.scan.next()? {
                 Token::Tag => {
                     let tag = self.scan.tag();
@@ -441,6 +420,41 @@ impl<R: Read + Seek> Book<R> {
         }
         if let Some((shared, text)) = formula {
             self.formula(line, column, shared, text)?;
+        }
+        Ok(kind)
+    }
+
+    /// Reads what is in a cell whose tag was read: `counted` if as a tag, not by its bytes.
+    fn cell(&mut self, line: &mut Line, head: Head, counted: bool) -> Result<(), Error> {
+        let Head {
+            column,
+            mut kind,
+            style,
+            empty: _,
+        } = head;
+        self.value.clear();
+        // As nearly every program writes it; anything else is read tag by tag.
+        let plain = match kind {
+            Holds::Inline => self.scan.between(b"<is><t>", b"</t></is></c>"),
+            Holds::Number
+            | Holds::Shared
+            | Holds::Text
+            | Holds::Bool
+            | Holds::Error
+            | Holds::Date => self.scan.between(b"<v>", b"</v></c>"),
+        };
+        if plain {
+            if !xml::unescape(self.scan.bytes(), &mut self.value) {
+                return Err(self.scan.stream.damaged());
+            }
+            if counted {
+                self.scan.count(false);
+            }
+        } else {
+            if !counted {
+                self.scan.count(true);
+            }
+            kind = self.parts(line, column, kind)?;
         }
         if self.value.is_empty() {
             return Ok(());
@@ -580,12 +594,22 @@ impl Head {
     fn usual(bytes: &[u8], row: u32) -> Option<(Self, usize)> {
         let rest = bytes.strip_prefix(b"<c r=\"")?;
         let (column, mut rest) = letters(rest)?;
-        let mut number = 0_u32;
-        while let [b @ b'0'..=b'9', more @ ..] = rest {
-            number = number.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+        // Ten digits at most, more than any row has.
+        let (mut number, mut most) = (0_u64, 10);
+        while let [b @ b'0'..=b'9', more @ ..] = rest
+            && most > 0
+        {
+            number = number * 10 + u64::from(b - b'0');
+            most -= 1;
             rest = more;
         }
-        rest = rest.strip_prefix(b"\"").filter(|_| number == row)?;
+        let [b'"', more @ ..] = rest else {
+            return None;
+        };
+        if number != u64::from(row) {
+            return None;
+        }
+        rest = more;
         let mut head = Self {
             column,
             kind: Holds::Number,

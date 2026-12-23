@@ -19,6 +19,9 @@ impl<'a> Tag<'a> {
 
     /// Whether it may say what a prefix stands for.
     fn declares(self) -> bool {
+        if self.closes() {
+            return false;
+        }
         let mut rest = self.0;
         // Calling for help takes longer than looking, and nearly all are short.
         while let Some(at) = rest.iter().position(|b| *b == b'x') {

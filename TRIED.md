@@ -8,7 +8,8 @@ What the crate `office` was measured and compared with. What was never tried sta
 - **Changed workbooks**: 339 of the files of POI, five cells each, a note and a look: the validator finds nothing new but where the file was broken before, and openpyxl finds all else as it was.
 - **Text**: 120 Word files against mammoth and LibreOffice, 87 presentations against python-pptx: every letter those find is there; what LibreOffice shows besides was deleted while changes were tracked.
 - **Passwords**: what is locked here msoffcrypto-tool opens and finds whole, and the other way round; what says how a file is locked is byte for byte what Office writes.
-- **Templates**: filled in and looked at with LibreOffice, read with openpyxl and python-docx.
+- **Templates**: filled in and looked at with LibreOffice, read with openpyxl and python-docx. 600 random ones with lists in lists, empty ones among them, and formulas in and around them: LibreOffice reckons in each of the 43,150 cells what was reckoned from the data.
+- **Written at random**: 300 workbooks of all kinds of values, formats and totals, read back with openpyxl and LibreOffice.
 - **Broken files**: 1,400,000 spoilt ones made of 1,000 real ones, through everything here: no panic, 0.12 s at most. Files made to swell, sectors and references in a circle, entities, elements 300 deep: refused.
 
 ## Time and memory
