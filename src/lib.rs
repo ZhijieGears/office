@@ -16,7 +16,12 @@
         feature = "password",
         feature = "template"
     )),
-    doc = "Excel, CSV, Word and PowerPoint files. The whole page needs all features."
+    doc = "Excel, CSV, Word and PowerPoint files. The whole page needs all features.",
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "what features share is there with each of them; with all, everything has to be used"
+    )
 )]
 
 #[cfg(any(feature = "edit", feature = "template"))]

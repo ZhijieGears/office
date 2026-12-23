@@ -290,3 +290,189 @@ fn one_of_everything() {
         std::fs::write(format!("{folder}/everything.xlsx"), &file).unwrap();
     }
 }
+
+#[test]
+fn totals_are_exact() {
+    let total = |rows: &[Value<'_>], total: Total| {
+        let mut w = Writer::workbook(Vec::new(), &WorkbookOptions::default()).unwrap();
+        w.sheet("S", vec![Column::new("a").total(total)]).unwrap();
+        for value in rows {
+            w.row([*value]).unwrap();
+        }
+        let sheet = part(&w.finish().unwrap(), "xl/worksheets/sheet1.xml");
+        let row = sheet.rsplit_once("<row ").unwrap().1;
+        let value = row
+            .split_once("<v>")
+            .map(|(_, v)| v.split_once('<').unwrap().0.to_owned());
+        (row.contains("<f>SUBTOTAL("), value)
+    };
+    let cents = [
+        Value::Number("0.1"),
+        Value::Number("0.2"),
+        Value::Text("x"),
+        Value::Int(-1),
+    ];
+    let some = |s: &str| (true, Some(s.to_owned()));
+    assert_eq!(total(&cents, Total::Sum), some("-0.7"));
+    assert_eq!(total(&cents, Total::Average), some("-0.233333333333333"));
+    assert_eq!(total(&cents, Total::Count), some("4"));
+    assert_eq!(total(&cents, Total::Least), some("-1"));
+    assert_eq!(total(&cents, Total::Most), some("0.2"));
+    assert_eq!(total(&[Value::Text("x")], Total::Average), (true, None));
+    assert_eq!(total(&[Value::Text("x")], Total::Sum), some("0"));
+    // Without a row there is nothing to reckon.
+    assert_eq!(total(&[], Total::Sum), (false, Some("0".into())));
+    let amounts = [Value::Money(105, "EUR"), Value::Money(-5, "EUR")];
+    assert_eq!(total(&amounts, Total::Sum), some("1"));
+}
+
+#[test]
+fn what_excel_would_call_broken_is_not_written() {
+    let mut w = Writer::workbook(Vec::new(), &WorkbookOptions::default()).unwrap();
+    let table = || SheetOptions {
+        table: true,
+        ..SheetOptions::from("T")
+    };
+    let mut wrong = |sheet: SheetOptions, columns: Vec<Column>| {
+        w.sheet(sheet, columns).unwrap_err().to_string()
+    };
+    let two = |a: &str, b: &str| vec![Column::new(a), Column::new(b)];
+    assert_eq!(wrong(table(), two("a", "A")), "bad_name: A");
+    assert_eq!(wrong(table(), two("a", "")), "bad_name: ");
+    let chart = SheetOptions {
+        charts: vec![Chart {
+            values: vec![2],
+            ..Chart::default()
+        }],
+        ..SheetOptions::from("S")
+    };
+    assert_eq!(
+        wrong(chart, two("a", "b")),
+        "bad_value: columns in row 0, column 2"
+    );
+    let long = "x".repeat(256);
+    for column in [
+        Column::new("b").help(&*long),
+        Column::new("b").when(When::Is(long.clone()), Style::default()),
+        Column::new("b").check(Check::Formula("x".repeat(9000))),
+    ] {
+        assert_eq!(
+            wrong("S".into(), vec![Column::new("a"), column]),
+            "bad_value: long in row 0, column 1"
+        );
+    }
+    let above = Column::new("a").when(When::Above("1,5".into()), Style::default());
+    assert_eq!(
+        wrong("S".into(), vec![above]),
+        "bad_value: number in row 0, column 0"
+    );
+    let footer = SheetOptions {
+        print: Print {
+            footer: long,
+            ..Print::default()
+        },
+        ..SheetOptions::from("S")
+    };
+    assert_eq!(
+        wrong(footer, two("a", "b")),
+        "bad_value: long in row 0, column 0"
+    );
+
+    w.sheet(
+        table(),
+        vec![Column::new("a").total(Total::Sum), Column::new("b")],
+    )
+    .unwrap();
+    let seven = Value::Int(7);
+    let mut wrong = |row: [Value<'_>; 2]| w.row(row).unwrap_err().to_string();
+    assert_eq!(
+        wrong([Value::Over(&seven, 2, 1), Value::Empty]),
+        "bad_value: covered in row 2, column 0"
+    );
+    assert_eq!(
+        wrong([Value::Empty, Value::Picture(b"BM")]),
+        "bad_value: picture in row 2, column 1"
+    );
+    assert_eq!(
+        wrong([Value::Empty, Value::Formula("=", &seven)]),
+        "bad_value: long in row 2, column 1"
+    );
+    w.row([Value::Money(1, "EUR"), Value::Empty]).unwrap();
+    let e = w.row([Value::Money(1, "USD"), Value::Empty]).unwrap_err();
+    assert_eq!(e.to_string(), "bad_value: currency in row 3, column 0");
+    // What went wrong left nothing behind.
+    w.sheet("S", two("a", "b")).unwrap();
+    let e = w
+        .row([Value::Over(&seven, 3, 2), Value::Int(1)])
+        .unwrap_err();
+    assert_eq!(e.to_string(), "bad_value: covered in row 2, column 1");
+    w.row([Value::Int(1), Value::Int(2)]).unwrap();
+    let sheet = part(&w.finish().unwrap(), "xl/worksheets/sheet2.xml");
+    assert!(!sheet.contains("mergeCell"), "{sheet}");
+
+    let mut w = Writer::workbook(Vec::new(), &WorkbookOptions::default()).unwrap();
+    let hidden = SheetOptions {
+        hidden: true,
+        ..SheetOptions::from("S")
+    };
+    w.sheet(hidden, two("a", "b")).unwrap();
+    assert_eq!(w.finish().unwrap_err().code(), "no_sheet");
+}
+
+#[test]
+fn there_are_only_so_many_looks() {
+    let mut w = Writer::workbook(Vec::new(), &WorkbookOptions::default()).unwrap();
+    w.sheet("S", vec![Column::new("a")]).unwrap();
+    let mut last = Ok(());
+    for n in 0..64_000 {
+        let style = Style {
+            fill: Some(n),
+            ..Style::default()
+        };
+        last = w.row([Value::Styled(&Value::Int(1), &style)]);
+        if last.is_err() {
+            break;
+        }
+    }
+    let e = last.unwrap_err();
+    assert!(e.to_string().starts_with("bad_value: styles"), "{e}");
+    w.row([Value::Int(1)]).unwrap();
+}
+
+/// A CSV file has the values, whatever is said around them.
+#[test]
+fn a_text_file_has_only_the_values() {
+    let mut w = Writer::csv(Vec::new(), &office::CsvOptions::default()).unwrap();
+    assert_eq!(w.next_row(), 0);
+    let sheet = SheetOptions {
+        titles: vec!["x".into()],
+        ..SheetOptions::from("S")
+    };
+    w.sheet(
+        sheet,
+        vec![Column::new("a").total(Total::Sum), Column::new("b")],
+    )
+    .unwrap();
+    assert_eq!(w.next_row(), 2);
+    let (six, style) = (
+        Value::Int(6),
+        Style {
+            bold: true,
+            ..Style::default()
+        },
+    );
+    let noted = Value::Noted(&six, "note");
+    let options = RowOptions {
+        level: 2,
+        ..RowOptions::default()
+    };
+    w.row_with(
+        &options,
+        [Value::Styled(&noted, &style), Value::Formula("A1", &six)],
+    )
+    .unwrap();
+    w.row([Value::Picture(b"x"), Value::Over(&six, 2, 2)])
+        .unwrap();
+    let text = String::from_utf8(w.finish().unwrap()).unwrap();
+    assert_eq!(text, "\u{FEFF}a,b\r\n6,6\r\n,6\r\n");
+}

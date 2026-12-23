@@ -132,6 +132,7 @@ pub fn part(file: &[u8], name: &str) -> String {
     panic!("no part {name}");
 }
 
+#[cfg(any(feature = "edit", feature = "template"))]
 pub fn has(file: &[u8], name: &str) -> bool {
     let name = [&[0, 0, 0, 0], name.as_bytes()].concat();
     let end = file.len() - 22;

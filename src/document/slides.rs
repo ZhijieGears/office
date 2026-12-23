@@ -1,6 +1,6 @@
 //! PowerPoint presentations (ISO/IEC 29500-1 clause 19).
 
-use super::letters::count;
+use super::letters::{bullet, count};
 use super::walk::Walker;
 use super::{
     Block, Document, DocumentOptions, Mark, Marked, Paragraph, Parts, Role, Table, TableCell,
@@ -285,6 +285,7 @@ impl Making<'_, '_> {
             let mut level = 0;
             let mut sign = (place == Place::Points).then(|| "•".to_owned());
             let mut counted = None;
+            let mut font = String::new();
             x.each(&mut |x, tag| {
                 if tag.local() != b"pPr" {
                     return piece(x, tag, &self.relations, &mut paragraph);
@@ -292,6 +293,7 @@ impl Making<'_, '_> {
                 level = tag.number(b"lvl").unwrap_or(0).min(8) as u8;
                 x.each(&mut |_, tag| {
                     match tag.local() {
+                        b"buFont" => font = tag.text(b"typeface").unwrap_or_default(),
                         b"buNone" => sign = None,
                         b"buChar" => {
                             let said = tag.text(b"char").unwrap_or_default();
@@ -308,6 +310,7 @@ impl Making<'_, '_> {
             })?;
             let at = usize::from(level);
             let empty = paragraph.text.trim().is_empty();
+            let counted_so = counted.is_some();
             if let Some((way, start)) = counted.filter(|_| !empty) {
                 if let Some((n, before)) = counts.get_mut(at) {
                     *n = if *n > 0 && *before == way {
@@ -326,12 +329,10 @@ impl Making<'_, '_> {
             }
             if let Some(sign) = sign.filter(|s| !s.trim().is_empty() && !empty) {
                 paragraph.role = Role::Item(level);
-                let own = sign.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c));
-                // Signs of Wingdings, and its § that is a small square.
-                paragraph.label = if own || sign == "§" {
-                    "•".to_owned()
-                } else {
+                paragraph.label = if counted_so {
                     sign
+                } else {
+                    bullet(&sign, &font)
                 };
             }
             out.push(paragraph);

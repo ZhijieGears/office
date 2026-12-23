@@ -221,7 +221,7 @@ pub(super) fn bullet(text: &str, font: &str) -> String {
         'o' if font.to_ascii_lowercase().starts_with("courier") => '◦',
         '\u{F000}'..='\u{F0FF}' => sign(c, font).unwrap_or('•'),
         c if font.to_ascii_lowercase().starts_with("wingdings") || font == "Symbol" => {
-            sign(c, font).unwrap_or(c)
+            sign(c, font).unwrap_or('•')
         }
         c => c,
     };

@@ -681,3 +681,40 @@ fn notes_are_filled_and_their_problems_said() {
         ]
     );
 }
+
+#[test]
+#[cfg(feature = "document")]
+fn a_section_may_ask_for_one_text() {
+    let template = open(&[
+        p("{{?status=paid}}Thank you.{{/status}}{{?status = open }}Please pay.{{/status=open}}{{^status=paid}} Soon.{{/status}}"),
+        p("{{^gone=}}there{{/gone}}{{?gone=}}nothing{{/gone}}"),
+    ]
+    .concat());
+    assert!(template.problems().is_empty(), "{:?}", template.problems());
+    let fill = |status: Data<'static>| {
+        let mut data = Record::new();
+        data.set("status", status);
+        template
+            .fill(&data, Vec::new())
+            .map(|f| {
+                office::document::Document::read(&f, &Default::default())
+                    .unwrap()
+                    .text()
+            })
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(fill("paid".into()).unwrap(), "Thank you.\nnothing\n");
+    assert_eq!(fill("open".into()).unwrap(), "Please pay. Soon.\nnothing\n");
+    assert_eq!(fill(Data::None).unwrap(), " Soon.\nnothing\n");
+    let list = List::new(["a"]);
+    assert_eq!(fill(list.into()).unwrap_err(), "bad_data: {{?status=paid}}");
+    let asked = template.fields();
+    assert_eq!(
+        (asked[0].name.as_str(), asked[0].sort),
+        ("status", Sort::Text)
+    );
+    let fields = Fields::new()
+        .with("status", Field::List(Fields::new()))
+        .with("gone", Field::Text);
+    assert_eq!(template.check(&fields)[0].fault, Fault::WrongSort);
+}

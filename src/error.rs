@@ -138,6 +138,7 @@ pub enum Error {
         part: String,
     },
     /// Something is wrong with the marks of a template; this is the first.
+    #[cfg(feature = "template")]
     BadTemplate(Box<crate::Problem>),
     /// What was given for a mark does not fit it.
     BadData {
@@ -169,6 +170,7 @@ impl Error {
             Self::BadName(_) => "bad_name",
             Self::BadValue { .. } => "bad_value",
             Self::Refused { .. } => "refused",
+            #[cfg(feature = "template")]
             Self::BadTemplate(_) => "bad_template",
             Self::BadData { .. } => "bad_data",
         }
@@ -187,6 +189,7 @@ impl fmt::Display for Error {
             | Self::BadData { mark: what }
             | Self::UnknownEncoding(what)
             | Self::BadName(what) => write!(f, ": {what}"),
+            #[cfg(feature = "template")]
             Self::BadTemplate(problem) => write!(f, ": {problem}"),
             Self::TooLarge(limit) => write!(f, ": {}", limit.code()),
             Self::BadText { line } | Self::OpenQuote { line } => write!(f, ": line {line}"),
