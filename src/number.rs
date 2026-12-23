@@ -120,23 +120,43 @@ pub(crate) fn from_float(value: f64, out: &mut String) {
     shorten(&long, out);
 }
 
+/// Writes a whole number: several times faster than formatting it, which half of all cells need.
+pub(crate) fn whole(mut n: u64, out: &mut Vec<u8>) {
+    let mut digits = [0; 20];
+    let mut from = digits.len();
+    for b in digits.iter_mut().rev() {
+        *b = b'0' + (n % 10) as u8;
+        n /= 10;
+        from -= 1;
+        if n == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(digits.get(from..).unwrap_or_default());
+}
+
+pub(crate) fn int(n: i64, out: &mut Vec<u8>) {
+    if n < 0 {
+        out.push(b'-');
+    }
+    whole(n.unsigned_abs(), out);
+}
+
 /// An amount in the smallest unit of its currency, with the point where it belongs.
 pub(crate) fn scaled(amount: i64, decimals: u8, out: &mut Vec<u8>) {
-    use std::io::Write;
-    let unit = 10_u64.pow(u32::from(decimals.min(18)));
+    let decimals = u32::from(decimals.min(18));
+    let unit = 10_u64.pow(decimals);
     let all = amount.unsigned_abs();
     if amount < 0 {
         out.push(b'-');
     }
-    // Writing into a Vec never fails.
-    let _ = write!(out, "{}", all / unit);
+    whole(all / unit, out);
     if decimals > 0 {
-        let _ = write!(
-            out,
-            ".{:0width$}",
-            all % unit,
-            width = usize::from(decimals)
-        );
+        out.push(b'.');
+        let part = all % unit;
+        for place in (0..decimals).rev() {
+            out.push(b'0' + (part / 10_u64.pow(place) % 10) as u8);
+        }
     }
 }
 

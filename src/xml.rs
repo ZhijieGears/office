@@ -99,12 +99,20 @@ impl<'a> Iterator for Attributes<'a> {
     }
 }
 
+/// Where the first entity or carriage return is. Most texts are short: calling for help takes longer than looking.
+fn special(text: &[u8]) -> Option<usize> {
+    if text.len() < 24 {
+        return text.iter().position(|b| matches!(b, b'&' | b'\r'));
+    }
+    memchr::memchr2(b'&', b'\r', text)
+}
+
 /// Puts text without its entities behind `out`, every end of a line as a line feed; false where it is no text or has an entity nobody declared.
 pub(crate) fn unescape(text: &[u8], out: &mut String) -> bool {
     let Ok(mut text) = std::str::from_utf8(text) else {
         return false;
     };
-    while let Some(at) = memchr::memchr2(b'&', b'\r', text.as_bytes()) {
+    while let Some(at) = special(text.as_bytes()) {
         let Some((before, rest)) = text.split_at_checked(at) else {
             return false;
         };

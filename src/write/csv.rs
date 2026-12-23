@@ -107,9 +107,7 @@ impl<W: Write> Lines<W> {
                 self.text.extend_from_slice(s.as_bytes());
                 self.point(from);
             }
-            Value::Int(n) => {
-                let _ = write!(self.text, "{n}");
-            }
+            Value::Int(n) => number::int(n, &mut self.text),
             Value::Money(amount, currency) => {
                 let decimals = number::decimals(currency).ok_or(Wrong::Currency)?;
                 number::scaled(amount, decimals, &mut self.text);
@@ -173,23 +171,31 @@ impl<W: Write> Lines<W> {
 
     fn words(&mut self, text: &str, guard: bool) {
         let bytes = text.as_bytes();
-        let guard = guard
-            && matches!(
-                text.chars().next(),
-                Some('=' | '+' | '-' | '@' | '\t' | '\r' | '\n' | '＝' | '＋' | '－' | '＠')
-            );
+        let begins = |c: char| {
+            matches!(
+                c,
+                '=' | '+' | '-' | '@' | '\t' | '\r' | '\n' | '＝' | '＋' | '－' | '＠'
+            )
+        };
+        // Nearly all texts begin with a letter or a digit.
+        let first = bytes.first().copied().unwrap_or(b'a');
+        let guard = guard && !first.is_ascii_alphanumeric() && text.starts_with(begins);
+        let between = self.options.delimiter;
         let space = |b: Option<&u8>| b.is_some_and(u8::is_ascii_whitespace);
-        let mut before = 0;
+        // All of it is looked at without stopping, many bytes at once.
+        let odd = bytes.iter().fold(false, |odd, b| {
+            odd | (*b == b'"')
+                | (*b == b'\n')
+                | (*b == b'\r')
+                | (*b == between)
+                | (*b == b',')
+                | (*b == b';')
+                | (*b == b'\t')
+        });
         let quote = self.options.quote_all
             || space(bytes.first())
             || space(bytes.last())
-            || bytes.iter().any(|b| {
-                let apart = matches!(before, b',' | b';' | b'\t');
-                // Where the file is taken apart at something else, no new cell may begin with a formula.
-                let formula = apart && self.options.guard && matches!(b, b'=' | b'+' | b'-' | b'@');
-                before = *b;
-                formula || matches!(b, b'"' | b'\n' | b'\r') || *b == self.options.delimiter
-            });
+            || (odd && self.has_to_be_quoted(bytes));
         if quote {
             self.text.push(b'"');
         }
@@ -209,6 +215,17 @@ impl<W: Write> Lines<W> {
         if quote {
             self.text.push(b'"');
         }
+    }
+
+    fn has_to_be_quoted(&self, bytes: &[u8]) -> bool {
+        let mut before = 0;
+        bytes.iter().any(|b| {
+            // Where the file is taken apart at something else, no new cell may begin with a formula.
+            let apart = self.options.guard && matches!(before, b',' | b';' | b'\t');
+            let formula = apart && matches!(b, b'=' | b'+' | b'-' | b'@');
+            before = *b;
+            formula || matches!(b, b'"' | b'\n' | b'\r') || *b == self.options.delimiter
+        })
     }
 
     /// Gives what is written to `out`. In another encoding that is row by row, to tell which has a character it lacks.

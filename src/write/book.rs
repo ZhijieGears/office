@@ -859,9 +859,15 @@ impl<W: Write> Book<W> {
         let mut shown = 0;
         let mut currency = None;
         let _ = match value {
-            Value::Bool(yes) => write!(out, "{}", u8::from(yes)),
+            Value::Bool(yes) => {
+                out.push(b'0' + u8::from(yes));
+                Ok(())
+            }
             Value::Number(s) => out.write_all(s.as_bytes()),
-            Value::Int(n) => write!(out, "{n}"),
+            Value::Int(n) => {
+                number::int(n, out);
+                Ok(())
+            }
             Value::Money(amount, of) => {
                 number::scaled(amount, number::decimals(of).unwrap_or(2), out);
                 shown = if place.column.currency { 4 } else { 0 };
@@ -870,7 +876,8 @@ impl<W: Write> Book<W> {
             }
             Value::Date(d) => {
                 shown = 5;
-                write!(out, "{}", date::number(d).unwrap_or(0))
+                number::int(date::number(d).unwrap_or(0), out);
+                Ok(())
             }
             Value::DateTime(at) => {
                 shown = 2;
