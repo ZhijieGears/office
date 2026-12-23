@@ -1,4 +1,9 @@
-use super::mark::Size;
+/// At most so wide, and at most so high.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Size {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Format {
@@ -85,6 +90,16 @@ impl Look {
         let units = |n: f64| (n * scale).round().clamp(1.0, 2e9) as u32;
         (units(self.width), units(self.height))
     }
+}
+
+const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+/// The picture itself, as Word and Excel both have it, behind what names it.
+pub(crate) fn blip(prefix: &str, id: &str, width: u32, height: u32) -> String {
+    format!(
+        "<{prefix}:blipFill><a:blip xmlns:r=\"{RELATIONS}\" r:embed=\"{id}\"/><a:stretch><a:fillRect/></a:stretch></{prefix}:blipFill>\
+         <{prefix}:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></{prefix}:spPr>"
+    )
 }
 
 /// Dots per inch, where they are said before the picture itself.

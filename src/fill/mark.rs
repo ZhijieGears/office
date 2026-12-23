@@ -1,3 +1,4 @@
+use crate::picture::Size;
 use std::ops::Range;
 
 /// Words of marks that may be said in another language.
@@ -20,13 +21,6 @@ impl Default for Words {
 
 /// Lengths in Office files are counted in these: 914400 are an inch.
 pub(crate) const MILLIMETRE: f64 = 36_000.0;
-
-/// At most so wide, and at most so high.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Size {
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {

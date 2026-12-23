@@ -2,8 +2,8 @@
 
 use super::Render;
 use super::data::Scope;
-use super::formula::{Area, Sums};
 use crate::error::{Error, Limit};
+use crate::formula::{Area, Sums};
 use crate::write::ROWS;
 use std::borrow::Cow;
 

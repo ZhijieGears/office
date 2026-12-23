@@ -48,8 +48,14 @@ pub enum Wrong {
     Long,
     /// The encoding asked for has no such character.
     Character,
-    /// More values than columns.
+    /// More values than columns, or a chart of a column that is not there.
     Columns,
+    /// A cell that covers what is not empty, is covered already or goes beyond the last column; or any in a table.
+    Covered,
+    /// No PNG, JPEG or GIF.
+    Picture,
+    /// More than the 64000 different looks a workbook can have.
+    Styles,
 }
 
 impl Wrong {
@@ -61,6 +67,9 @@ impl Wrong {
             Self::Long => "long",
             Self::Character => "character",
             Self::Columns => "columns",
+            Self::Covered => "covered",
+            Self::Picture => "picture",
+            Self::Styles => "styles",
         }
     }
 }

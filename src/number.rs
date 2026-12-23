@@ -155,6 +155,119 @@ pub(crate) fn decimals(currency: &str) -> Option<u8> {
     })
 }
 
+/// What a cell adds to the total of its column.
+#[derive(Clone, Debug)]
+pub(crate) enum Add {
+    /// A number as a decimal is written, and its currency.
+    Number(Box<str>, Option<[u8; 3]>),
+    Other,
+}
+
+/// A decimal: a whole number, and how many of its digits stand behind the point.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Exact {
+    value: i128,
+    scale: u32,
+}
+
+impl Exact {
+    fn parse(text: &str) -> Option<Self> {
+        let (whole, part) = text.split_once('.').unwrap_or((text, ""));
+        let value = [whole, part].concat().parse().ok()?;
+        let scale = part.len() as u32;
+        Some(Self { value, scale })
+    }
+
+    fn scaled(self, scale: u32) -> Option<i128> {
+        let more = 10_i128.checked_pow(scale.checked_sub(self.scale)?)?;
+        self.value.checked_mul(more)
+    }
+
+    fn plus(self, other: Self) -> Option<Self> {
+        let scale = self.scale.max(other.scale);
+        let value = self.scaled(scale)?.checked_add(other.scaled(scale)?)?;
+        Some(Self { value, scale })
+    }
+
+    fn below(self, other: Self) -> Option<bool> {
+        let scale = self.scale.max(other.scale);
+        Some(self.scaled(scale)? < other.scaled(scale)?)
+    }
+
+    fn float(self) -> f64 {
+        self.value as f64 / 10_f64.powi(self.scale as i32)
+    }
+
+    fn written(self) -> String {
+        let digits = self.value.unsigned_abs().to_string();
+        let scale = self.scale as usize;
+        let digits = format!("{digits:0>width$}", width = scale + 1);
+        let (whole, part) = digits
+            .split_at_checked(digits.len() - scale)
+            .unwrap_or_default();
+        let minus = if self.value < 0 { "-" } else { "" };
+        let mut out = String::new();
+        plain(&format!("{minus}{whole}.{part}0"), &mut out);
+        out
+    }
+}
+
+/// The total of a column while its rows are written. Exact, unlike sums of floats.
+#[derive(Debug, Default)]
+pub(crate) struct Tally {
+    all: u64,
+    numbers: u64,
+    sum: Exact,
+    least: Option<Exact>,
+    most: Option<Exact>,
+    /// Too large to be reckoned here; the program that opens the file does it.
+    lost: bool,
+    pub currency: Option<[u8; 3]>,
+}
+
+impl Tally {
+    pub fn add(&mut self, add: Add) {
+        self.all += 1;
+        let Add::Number(text, currency) = add else {
+            return;
+        };
+        self.numbers += 1;
+        self.currency = self.currency.or(currency);
+        let done = Exact::parse(&text).and_then(|n| {
+            self.sum = self.sum.plus(n)?;
+            if self.least.map_or(Some(true), |l| n.below(l))? {
+                self.least = Some(n);
+            }
+            if self.most.map_or(Some(true), |m| m.below(n))? {
+                self.most = Some(n);
+            }
+            Some(())
+        });
+        self.lost |= done.is_none();
+    }
+
+    /// None where a program that reckons finds no number either.
+    pub fn of(&self, total: crate::Total) -> Option<String> {
+        use crate::Total;
+        if total == Total::Count {
+            return Some(self.all.to_string());
+        }
+        if self.lost {
+            return None;
+        }
+        match total {
+            Total::Sum => Some(self.sum.written()),
+            Total::Least => Some(self.least.unwrap_or_default().written()),
+            Total::Most => Some(self.most.unwrap_or_default().written()),
+            Total::Average | Total::Count => (self.numbers > 0).then(|| {
+                let mut out = String::new();
+                from_float(self.sum.float() / self.numbers as f64, &mut out);
+                out
+            }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

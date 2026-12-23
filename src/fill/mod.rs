@@ -5,13 +5,10 @@
 //! without a mark are copied as they are packed.
 
 mod data;
-mod formula;
 mod mark;
 mod marks;
-mod picture;
 mod rows;
 mod sheet;
-mod tree;
 mod word;
 
 use std::collections::HashMap;
@@ -26,14 +23,14 @@ pub use marks::{Asked, Fault, Field, Fields, Part, Place, Problem, Sort};
 use crate::error::{Error, Limit};
 use crate::kind::{Kind, kind};
 use crate::package::{self, Relation, TYPES, relations_of};
+use crate::picture::{Look, Size, blip};
 use crate::scan::Scan;
+use crate::tree::{Tree, What};
 use crate::zip::{self, Directory, Packed, Stream, key};
 use data::{Found, Scope};
-use mark::{Act, Size};
+use mark::Act;
 use marks::Marks;
-use picture::Look;
 use sheet::{Book, Follows, Raw, Styles};
-use tree::{Tree, What};
 use word::{Bad, Page};
 
 /// Bytes gathered before they are packed.
@@ -924,12 +921,4 @@ impl<'d> Render<'d> {
             })
             .collect()
     }
-}
-
-/// The picture itself, as Word and Excel both have it, behind what names it.
-fn blip(prefix: &str, id: &str, width: u32, height: u32) -> String {
-    format!(
-        "<{prefix}:blipFill><a:blip xmlns:r=\"{RELATIONS}\" r:embed=\"{id}\"/><a:stretch><a:fillRect/></a:stretch></{prefix}:blipFill>\
-         <{prefix}:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></{prefix}:spPr>"
-    )
 }

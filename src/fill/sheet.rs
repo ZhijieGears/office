@@ -2,17 +2,18 @@ use std::collections::HashMap;
 use std::io::Write;
 
 use super::data::{Data, Found, Scope};
-use super::formula::{self, Area, Bit, Sums};
-use super::mark::{self, Act, Size};
+use super::mark::{self, Act};
 use super::marks::{Fault, Marks, Place};
 use super::rows::{self, Block, Laid};
-use super::tree::{Piece as Token, Span, Tree, Walk, What, quoted, tag};
 use super::word::DRAWING;
 use super::{FULL, Render, blip};
 use crate::date::{self, Shows};
 use crate::error::{Error, Limit, Wrong};
+use crate::formula::{self, Area, Bit, Sums};
 use crate::number;
+use crate::picture::Size;
 use crate::read::letters as column_of;
+use crate::tree::{Piece as Token, Span, Tree, Walk, What, quoted, tag};
 use crate::write::{ROWS, TEXT, Value, characters, letters};
 use crate::xml::{self, digits};
 use crate::zip;
@@ -2018,8 +2019,13 @@ fn typed(value: &Value<'_>, from_1904: bool, out: &mut Vec<u8>) -> Option<Typed>
     };
     let part = |millis: i64| millis as f64 / 86_400_000.0;
     // Writing into a Vec never fails.
-    let _ = match value {
-        Value::Empty => return Some(Typed::Nothing),
+    let _ = match &value.bare() {
+        Value::Picture(_) => return Some(Typed::Bad(Wrong::Picture)),
+        Value::Empty
+        | Value::Formula(..)
+        | Value::Styled(..)
+        | Value::Noted(..)
+        | Value::Over(..) => return Some(Typed::Nothing),
         Value::Text(s) | Value::Link(s, _) => {
             out.extend_from_slice(s.as_bytes());
             return None;

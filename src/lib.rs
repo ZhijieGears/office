@@ -3,11 +3,14 @@
 mod date;
 mod error;
 mod fill;
+mod formula;
 mod kind;
 mod number;
 mod package;
+mod picture;
 mod read;
 mod scan;
+mod tree;
 mod write;
 mod xml;
 mod zip;
@@ -19,4 +22,7 @@ pub use fill::{
 };
 pub use kind::{Kind, kind};
 pub use read::{Cell, Csv, Header, Limits, Merged, Pick, ReadOptions, Reader, Row, Sheet, Source};
-pub use write::{Column, CsvOptions, Value, WorkbookOptions, Writer};
+pub use write::{
+    Align, Border, Chart, ChartKind, Check, Column, CsvOptions, Paper, Print, RowOptions,
+    SheetOptions, Style, Total, Value, When, WorkbookOptions, Writer,
+};

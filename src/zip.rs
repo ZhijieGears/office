@@ -497,6 +497,17 @@ impl<W: Write> Writer<W> {
         self.packed(name, &packed)
     }
 
+    /// Writes a part that is packed already in its own way, as pictures are.
+    pub fn stored(&mut self, name: &str, bytes: &[u8]) -> Result<(), Error> {
+        let part = Packed {
+            stored: true,
+            crc: crc32fast::hash(bytes),
+            size: narrow(bytes.len() as u64)?,
+            bytes: bytes.to_vec(),
+        };
+        self.packed(name, &part)
+    }
+
     /// A part as it was packed before.
     pub fn packed(&mut self, name: &str, part: &Packed) -> Result<(), Error> {
         let written = Written {

@@ -1,9 +1,10 @@
 use super::Render;
 use super::data::{Data, Found, Scope};
-use super::mark::{self, Act, MILLIMETRE, Size};
+use super::mark::{self, Act, MILLIMETRE};
 use super::marks::{Fault, Marks, Part as Where, Place};
-use super::tree::{Span, Tree, What};
 use crate::error::Error;
+use crate::picture::Size;
+use crate::tree::{Span, Tree, What};
 use crate::xml::{allowed, digits, escape};
 
 /// One step of writing a part. Everything between is copied as it stands.

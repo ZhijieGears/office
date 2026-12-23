@@ -48,6 +48,10 @@ impl<W: Write> Lines<W> {
             .inspect_err(|_| self.columns = None)
     }
 
+    pub fn next_row(&self) -> u64 {
+        self.columns.map_or(0, |_| self.row + 1)
+    }
+
     pub fn row<'v>(&mut self, values: impl Iterator<Item = Value<'v>>) -> Result<(), Error> {
         let most = self.columns.ok_or(Error::NoSheet)?;
         let from = self.text.len();
@@ -86,8 +90,13 @@ impl<W: Write> Lines<W> {
             self.text.push(self.options.delimiter);
         }
         // Writing into a Vec never fails.
-        match value {
-            Value::Empty => {}
+        match value.bare() {
+            Value::Empty
+            | Value::Picture(_)
+            | Value::Formula(..)
+            | Value::Styled(..)
+            | Value::Noted(..)
+            | Value::Over(..) => {}
             Value::Text(s) | Value::Link(s, _) => self.words(s, self.options.guard),
             Value::Number(s) => {
                 if !number::is_decimal(s) {
