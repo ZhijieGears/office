@@ -385,6 +385,12 @@ impl From<&str> for SheetOptions {
     }
 }
 
+impl From<&String> for SheetOptions {
+    fn from(name: &String) -> Self {
+        Self::from(name.to_owned())
+    }
+}
+
 impl From<String> for SheetOptions {
     fn from(name: String) -> Self {
         Self {

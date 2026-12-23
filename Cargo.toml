@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
-description = "Excel and CSV tables read and written as streams, Office files told apart by what is in them, Word and Excel templates filled in"
+description = "Excel, CSV and OpenDocument tables read and written as streams, workbooks changed in place, Word and Excel templates filled in, the text of documents, passwords"
 repository = "https://github.com/ZhijieGears/office"
 publish = false
 

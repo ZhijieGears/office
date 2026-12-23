@@ -60,7 +60,9 @@ fn sample() -> Vec<u8> {
     for row in rows {
         w.row(row).unwrap();
     }
-    w.sheet("Second", vec![Column::new("a")]).unwrap();
+    let second = "Second".to_owned();
+    w.sheet(&second, vec![Column::new("a")]).unwrap();
+    assert_eq!(second.len(), 6);
     w.row([Some("x"), None]).unwrap_err();
     w.row(["x"]).unwrap();
     w.finish().unwrap()
