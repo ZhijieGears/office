@@ -122,6 +122,8 @@ pub(crate) struct Tree {
 }
 
 const DEEPEST: usize = 400;
+/// Pieces of one part: a document of a thousand pages has some hundred thousand, and each takes more memory than it may take letters.
+const PIECES: usize = 5_000_000;
 
 impl Tree {
     /// None where it is not well formed.
@@ -162,6 +164,9 @@ impl Tree {
                 }
             };
             let id = nodes.len() as u32;
+            if nodes.len() > PIECES {
+                return None;
+            }
             nodes.push(Node {
                 up,
                 what,

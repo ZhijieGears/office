@@ -353,12 +353,7 @@ fn html(text: &str, making: &mut Making) -> Result<(), Error> {
         };
         match (name.as_slice(), closes) {
             (b"script" | b"style" | b"title", false) => {
-                let close = format!("</{}", String::from_utf8_lossy(&name));
-                let small = rest.to_ascii_lowercase();
-                rest = small
-                    .find(&close)
-                    .and_then(|n| rest.get(n..))
-                    .unwrap_or_default();
+                rest = behind(rest, &name);
             }
             (b"table", false) => {
                 deep += 1;
@@ -401,6 +396,18 @@ fn html(text: &str, making: &mut Making) -> Result<(), Error> {
         }
     }
     end(making, &mut open, &mut words)
+}
+
+/// From the end tag of this name on; nothing where there is none.
+fn behind<'t>(text: &'t str, name: &[u8]) -> &'t str {
+    let ends = |at: &usize| {
+        let there = text.as_bytes().get(at + 2..at + 2 + name.len());
+        there.is_some_and(|t| t.eq_ignore_ascii_case(name))
+    };
+    let mut all = text.match_indices("</").map(|(at, _)| at);
+    all.find(ends)
+        .and_then(|at| text.get(at..))
+        .unwrap_or_default()
 }
 
 /// Attributes as web pages have them, with quotes or without, or without a value.
@@ -455,11 +462,11 @@ fn shown(text: &str, out: &mut String) {
             continue;
         }
         if c == '&'
-            && let Some((name, behind)) = rest.get(1..).and_then(|r| r.split_once(';'))
-            && let Some(c) = entity(name)
+            && let Some(end) = rest.bytes().take(12).position(|b| b == b';')
+            && let Some(c) = rest.get(1..end).and_then(entity)
         {
             out.push(c);
-            rest = behind;
+            rest = rest.get(end + 1..).unwrap_or_default();
             continue;
         }
         out.push(c);

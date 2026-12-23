@@ -32,6 +32,8 @@ pub(crate) struct Book<R> {
     masters: HashMap<u32, (u32, usize, Vec<Bit>)>,
     /// Whether merged cells are to be known before the rows.
     ahead: bool,
+    /// Bytes of formulas that may still be written out for cells that only name another.
+    left: u64,
 }
 
 impl<R: Read + Seek> Book<R> {
@@ -57,6 +59,7 @@ impl<R: Read + Seek> Book<R> {
             formulas: options.formulas,
             masters: HashMap::new(),
             ahead: options.repeat_merged,
+            left: limits.unpacked,
         };
         book.common.kind = kind;
         for (name, id, hidden) in book.names(&main)? {
@@ -401,7 +404,7 @@ impl<R: Read + Seek> Book<R> {
             }
         }
         if let Some((shared, text)) = formula {
-            self.formula(line, column, shared, text);
+            self.formula(line, column, shared, text)?;
         }
         if self.value.is_empty() {
             return Ok(());
@@ -454,12 +457,18 @@ impl<R: Read + Seek> Book<R> {
     }
 
     /// Keeps the formula of a cell; one that others share is moved as if it had been copied.
-    fn formula(&mut self, line: &mut Line, column: usize, shared: Option<u32>, text: String) {
+    fn formula(
+        &mut self,
+        line: &mut Line,
+        column: usize,
+        shared: Option<u32>,
+        text: String,
+    ) -> Result<(), Error> {
         let from = line.text.len();
         if text.is_empty() {
             let master = shared.and_then(|n| self.masters.get(&n));
             let Some((row, first, bits)) = master else {
-                return;
+                return Ok(());
             };
             let down = i64::from(self.row) - i64::from(*row);
             for bit in formula::shared(bits, down, column as i64 - *first as i64) {
@@ -476,8 +485,14 @@ impl<R: Read + Seek> Book<R> {
                 self.masters.insert(n, (self.row, column, bits));
             }
         }
+        let left = self.left.checked_sub((line.text.len() - from) as u64);
+        self.left = left.ok_or(Error::TooLarge(Limit::Unpacked))?;
+        if line.text.len() > u32::MAX as usize / 2 {
+            return Err(Error::TooLarge(Limit::Cell));
+        }
         let (a, b) = line.since(from);
         line.formulas.push((column as u32, a, b));
+        Ok(())
     }
 
     /// A day written out, which few programs do; text where it is none.

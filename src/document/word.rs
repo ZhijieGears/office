@@ -8,7 +8,7 @@ use super::{
     Block, Change, Comment, Document, DocumentOptions, Image, Mark, Marked, Paragraph, Parts, Role,
     Table, TableCell, TableRow, moment, show,
 };
-use crate::error::Error;
+use crate::error::{Error, Limit};
 use crate::package::Relation;
 use crate::xml::Tag;
 
@@ -429,6 +429,7 @@ impl Making<'_, '_> {
         held: &mut Option<Draft>,
     ) -> Done {
         let mut draft = held.take().unwrap_or_default();
+        self.parts.spend(0)?;
         let mut style = String::new();
         let mut outline = None;
         let (mut list, mut level) = (None, None);
@@ -479,6 +480,7 @@ impl Making<'_, '_> {
             about.push(' ');
         }
         let (role, label) = self.role(&style, outline, list, level, &draft.text);
+        self.parts.spend(label.len())?;
         let end = draft.text.trim_end_matches('\n').len();
         draft.text.truncate(end);
         for mark in &mut draft.marks {
@@ -561,6 +563,7 @@ impl Making<'_, '_> {
                     (to, anchor) => to.or(anchor),
                 };
                 if let Some(to) = to {
+                    self.parts.spend(to.len())?;
                     draft.mark(from, Marked::Link(to));
                 }
                 Ok(())
@@ -592,7 +595,7 @@ impl Making<'_, '_> {
             b"commentRangeStart" => {
                 let id = tag.text(b"id").unwrap_or_default();
                 // Only comments that are there; what they are about is kept with their number in front.
-                if self.comments.contains_key(&id) {
+                if self.comments.contains_key(&id) && self.about.len() < 100 {
                     self.about.push(format!("{id}\0"));
                 }
                 Ok(())
@@ -612,8 +615,7 @@ impl Making<'_, '_> {
             b"oMath" | b"oMathPara" => {
                 let mut text = String::new();
                 math(x, &mut text)?;
-                self.push(draft, &text, Look::default());
-                Ok(())
+                self.push(draft, &text, Look::default())
             }
             b"AlternateContent" => {
                 choice(x, &mut |x| x.each(&mut |x, tag| self.inside(x, tag, draft)))
@@ -668,17 +670,17 @@ impl Making<'_, '_> {
                 if text.contains(['\n', '\u{AD}', '\t']) {
                     text = text.replace(['\n', '\t'], " ").replace('\u{AD}', "");
                 }
-                self.push(draft, &text, look);
+                self.push(draft, &text, look)?;
             }
-            b"tab" | b"ptab" => self.push(draft, "\t", look),
+            b"tab" | b"ptab" => self.push(draft, "\t", look)?,
             b"br" => {
                 let page = matches!(tag.get(b"type"), Some(b"page" | b"column"));
                 if !page || !draft.text.is_empty() {
-                    self.push(draft, "\n", look);
+                    self.push(draft, "\n", look)?;
                 }
             }
-            b"cr" => self.push(draft, "\n", look),
-            b"noBreakHyphen" => self.push(draft, "\u{2011}", look),
+            b"cr" => self.push(draft, "\n", look)?,
+            b"noBreakHyphen" => self.push(draft, "\u{2011}", look)?,
             b"sym" => {
                 let font = tag.text(b"font").unwrap_or_default();
                 let code = tag.text(b"char").unwrap_or_default();
@@ -687,7 +689,7 @@ impl Making<'_, '_> {
                     let own = ('\u{E000}'..='\u{F8FF}').contains(&c);
                     sign(c, &font).unwrap_or(if own { '\u{FFFD}' } else { c })
                 });
-                self.push(draft, c.encode_utf8(&mut [0; 4]), look);
+                self.push(draft, c.encode_utf8(&mut [0; 4]), look)?;
             }
             b"footnoteReference" | b"endnoteReference" => {
                 let last = tag.local() == b"endnoteReference";
@@ -756,6 +758,9 @@ impl Making<'_, '_> {
                     })
                 })?;
                 self.fields.push(field);
+                if self.fields.len() > 100 {
+                    return Err(Error::TooLarge(Limit::Depth));
+                }
             }
             Some(b"separate") => {
                 if let Some(field) = self.fields.last_mut() {
@@ -770,7 +775,7 @@ impl Making<'_, '_> {
                 if let Some(field) = self.fields.pop() {
                     let empty = !field.result || draft.text.len() <= field.from;
                     if let Some(shown) = field.shown.filter(|_| empty) {
-                        self.push(draft, &shown, look);
+                        self.push(draft, &shown, look)?;
                     }
                 }
             }
@@ -811,10 +816,12 @@ impl Making<'_, '_> {
     }
 
     /// Puts text into a paragraph, if it is part of the text as it was asked for, and into the changes and comments it belongs to.
-    fn push(&mut self, draft: &mut Draft, text: &str, look: Look) {
+    fn push(&mut self, draft: &mut Draft, text: &str, look: Look) -> Done {
         if text.is_empty() || self.fields.iter().any(|f| !f.result) {
-            return;
+            return Ok(());
         }
+        // It is copied to all it belongs to.
+        self.parts.spend(text.len() * (1 + self.about.len()))?;
         if let Some(tracked) = self.tracked.last() {
             if let Some(change) = self.document.changes.get_mut(tracked.change) {
                 change.text.push_str(text);
@@ -823,11 +830,11 @@ impl Making<'_, '_> {
             self.flows = false;
         }
         if !self.there() {
-            return;
+            return Ok(());
         }
         if look.hidden {
             self.document.hidden = true;
-            return;
+            return Ok(());
         }
         for about in &mut self.about {
             about.push_str(text);
@@ -843,6 +850,7 @@ impl Making<'_, '_> {
                 draft.mark(from, what);
             }
         }
+        Ok(())
     }
 
     /// Pictures and what is written in shapes.
@@ -873,9 +881,8 @@ impl Making<'_, '_> {
                     }
                 }
                 b"chart" if self.there() => {
-                    let name = name.clone();
                     let image = Image {
-                        name,
+                        name: std::mem::take(name),
                         ..Image::default()
                     };
                     self.image(draft, image);
@@ -942,6 +949,7 @@ impl Making<'_, '_> {
         table: &mut Table,
         open: &mut HashMap<usize, (usize, usize)>,
     ) -> Done {
+        self.parts.spend(0)?;
         let mut row = TableRow::default();
         let mut next = 0;
         let mut tracked = None;
@@ -1023,8 +1031,12 @@ impl Making<'_, '_> {
             self.block(x, tag, &mut blocks, &mut held)
         })?;
         flush(&mut held, &mut blocks);
+        self.parts.spend(0)?;
         let column = *next;
         *next += columns;
+        if *next > COLUMNS {
+            return Err(Error::TooLarge(Limit::Columns));
+        }
         if goes_on
             && let Some((r, c)) = open.get(&column)
             && let Some(above) = table.rows.get_mut(*r).and_then(|r| r.cells.get_mut(*c))
@@ -1072,7 +1084,10 @@ fn change_of(tag: Tag<'_>) -> Change {
     }
 }
 
-/// How many columns something covers: Word has at most 63.
+/// Columns of a table: Word has at most 63.
+const COLUMNS: usize = 1000;
+
+/// How many columns something covers.
 fn span(tag: Tag<'_>) -> usize {
     tag.number(b"val").unwrap_or(1).clamp(1, 1000) as usize
 }
@@ -1354,7 +1369,8 @@ fn level(x: &mut Walker<'_>) -> Result<Level, Error> {
         match tag.local() {
             b"start" => level.start = tag.number(b"val").unwrap_or(1),
             b"numFmt" => level.format = value(tag),
-            b"lvlText" => level.text = value(tag),
+            // Word takes no more.
+            b"lvlText" => level.text = value(tag).chars().take(255).collect(),
             b"pStyle" => level.style = value(tag),
             b"lvlRestart" => level.anew = small(tag),
             b"isLgl" => level.legal = on(tag),

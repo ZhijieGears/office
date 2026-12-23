@@ -34,6 +34,10 @@ pub(crate) struct Content<R> {
     ahead: bool,
     most_columns: usize,
     most_merged: usize,
+    most_cell: usize,
+    /// Cells that may still stand for others: a few letters can say that a row is there a million times.
+    left: u64,
+    most_left: u64,
 }
 
 /// What a cell says it holds.
@@ -48,8 +52,6 @@ enum Holds {
 
 /// What a cell says before its text comes.
 struct Said {
-    column: usize,
-    times: u64,
     slot: Option<Slot>,
     error: bool,
 }
@@ -78,6 +80,9 @@ impl<R: Read + Seek> Content<R> {
             ahead: options.repeat_merged,
             most_columns: limits.columns,
             most_merged: usize::try_from(limits.rows).unwrap_or(usize::MAX),
+            most_cell: limits.cell.max(1 << 16),
+            left: 0,
+            most_left: limits.rows.saturating_mul(16),
         };
         book.start()?;
         let mut unseen = HashSet::new();
@@ -140,6 +145,7 @@ impl<R: Read + Seek> Content<R> {
     fn enter(&mut self, sheet: usize) -> Result<(), Error> {
         self.start()?;
         (self.row, self.again, self.inside) = (0, 0, true);
+        self.left = self.most_left;
         let mut left = sheet + 1;
         let mut deep = 0;
         while left > 0 {
@@ -165,9 +171,16 @@ impl<R: Read + Seek> Content<R> {
         Ok(())
     }
 
+    fn repeat(&mut self, cells: u64) -> Result<(), Error> {
+        let left = self.left.checked_sub(cells);
+        self.left = left.ok_or(Error::TooLarge(Limit::Repeats))?;
+        Ok(())
+    }
+
     pub fn next(&mut self, line: &mut Line) -> Result<bool, Error> {
         if self.again > 0 {
             self.again -= 1;
+            self.repeat(line.slots.len() as u64)?;
             self.row += 1;
             line.number += 1;
             line.line = line.number;
@@ -317,12 +330,7 @@ impl<R: Read + Seek> Content<R> {
         let slot = if empty {
             slot
         } else {
-            let said = Said {
-                column,
-                times,
-                slot,
-                error,
-            };
+            let said = Said { slot, error };
             self.words(line, said)?
         };
         if let Some(formula) = formula {
@@ -338,6 +346,7 @@ impl<R: Read + Seek> Content<R> {
         if column + times as usize > self.most_columns {
             return Err(Error::TooLarge(Limit::Columns));
         }
+        self.repeat(times - 1)?;
         for n in 0..times as usize {
             line.put(column + n, slot, 0);
         }
@@ -350,6 +359,9 @@ impl<R: Read + Seek> Content<R> {
         let mut paragraphs = 0;
         let mut inside = 0;
         loop {
+            if text.len() > self.most_cell {
+                return Err(Error::TooLarge(Limit::Cell));
+            }
             match self.scan.next()? {
                 Token::Tag => {
                     let tag = self.scan.tag();
@@ -388,9 +400,6 @@ impl<R: Read + Seek> Content<R> {
                 Token::Text | Token::Raw => {}
                 Token::End => return Err(self.scan.stream.damaged()),
             }
-        }
-        if text.len() as u64 * said.times > 1 << 30 || said.column as u64 > COLUMNS * 2 {
-            return Err(Error::TooLarge(Limit::Cell));
         }
         Ok(said
             .slot

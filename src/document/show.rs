@@ -6,6 +6,8 @@ use super::{Block, Document, Mark, Marked, Paragraph, Role, Table};
 const REPEATED: usize = 200;
 /// Columns a cell is repeated in at most.
 const WIDEST: usize = 64;
+/// Bytes that may be written only to fill places: a table as people make them needs no more.
+const SPARE: usize = 16 << 20;
 
 pub(super) fn text(document: &Document) -> String {
     let mut out = String::new();
@@ -80,7 +82,7 @@ fn line(paragraph: &Paragraph, out: &mut String) {
 
 pub(super) fn markdown(document: &Document) -> String {
     let mut out = String::new();
-    each(&document.blocks, document, &mut out);
+    each(&document.blocks, document, &mut SPARE.clone(), &mut out);
     for (n, note) in document.notes.iter().enumerate() {
         out.push_str(&format!("[^{}]: {}\n\n", n + 1, flat(note, " ")));
     }
@@ -90,7 +92,7 @@ pub(super) fn markdown(document: &Document) -> String {
     out
 }
 
-fn each(all: &[Block], document: &Document, out: &mut String) {
+fn each(all: &[Block], document: &Document, spare: &mut usize, out: &mut String) {
     let mut in_list = false;
     for block in all {
         let item = matches!(block, Block::Paragraph(p) if matches!(p.role, Role::Item(_)) && !p.text.trim().is_empty());
@@ -138,7 +140,7 @@ fn each(all: &[Block], document: &Document, out: &mut String) {
                     }
                 }
             }
-            Block::Table(table) => grid(table, document, out),
+            Block::Table(table) => grid(table, document, spare, out),
             Block::Slide { number, hidden } => {
                 let hidden = if *hidden { ", hidden" } else { "" };
                 out.push_str(&format!("---\n\n<!-- Slide {number}{hidden} -->\n\n"));
@@ -221,7 +223,7 @@ fn marked(paragraph: &Paragraph, document: &Document) -> String {
     out
 }
 
-fn grid(table: &Table, document: &Document, out: &mut String) {
+fn grid(table: &Table, document: &Document, spare: &mut usize, out: &mut String) {
     let width = table
         .rows
         .iter()
@@ -236,36 +238,49 @@ fn grid(table: &Table, document: &Document, out: &mut String) {
     for (n, row) in table.rows.iter().enumerate() {
         let mut line: Vec<String> = Vec::with_capacity(width);
         for (left, text) in &mut above {
-            line.push(if *left > 0 {
-                text.clone()
-            } else {
-                String::new()
-            });
+            let there = *left > 0 && text.len() <= *spare;
+            *spare -= if there { text.len() } else { 0 };
+            line.push(if there { text.clone() } else { String::new() });
             *left = left.saturating_sub(1);
         }
         for cell in &row.cells {
             let mut inside = String::new();
-            each(&cell.blocks, document, &mut inside);
+            each(&cell.blocks, document, spare, &mut inside);
             let inside = flat(&inside, "<br>").replace('|', "\\|");
-            for (k, column) in (cell.column..cell.column + cell.columns.min(WIDEST)).enumerate() {
-                let text = if k == 0 || inside.len() <= REPEATED {
-                    inside.clone()
-                } else {
-                    String::new()
-                };
-                if let Some(above) = above.get_mut(column).filter(|_| cell.rows > 1) {
-                    let short = inside.len() <= REPEATED;
-                    *above = (
-                        cell.rows - 1,
-                        if short { text.clone() } else { String::new() },
-                    );
+            let short = inside.len() <= REPEATED;
+            if let Some(place) = line.get_mut(cell.column) {
+                place.clone_from(&inside);
+            }
+            for column in cell.column..cell.column + cell.columns.min(WIDEST) {
+                let again = short && column > cell.column && inside.len() <= *spare;
+                if let Some(place) = line.get_mut(column).filter(|_| again) {
+                    *spare -= inside.len();
+                    place.clone_from(&inside);
                 }
-                if let Some(place) = line.get_mut(column) {
-                    *place = text;
+                if let Some(above) = above.get_mut(column) {
+                    let text = if short && cell.rows > 1 {
+                        inside.clone()
+                    } else {
+                        String::new()
+                    };
+                    *above = (cell.rows - 1, text);
                 }
             }
         }
-        out.push_str(&format!("| {} |\n", line.join(" | ")));
+        // A row may be shorter than the first.
+        let filled = line
+            .iter()
+            .rposition(|c| !c.is_empty())
+            .map_or(1, |n| n + 1);
+        let long = if n == 0 { width } else { filled.min(width) };
+        let long = if *spare < long * 3 {
+            filled.min(row.cells.len() + 1)
+        } else {
+            long
+        };
+        *spare = spare.saturating_sub(long * 3);
+        let cells = line.get(..long).unwrap_or(&line);
+        out.push_str(&format!("| {} |\n", cells.join(" | ")));
         if n == 0 {
             out.push_str(&format!("|{}\n", " --- |".repeat(width)));
         }

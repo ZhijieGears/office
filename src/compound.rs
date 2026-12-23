@@ -31,6 +31,8 @@ pub(crate) struct Compound<'f, R> {
     small_from: u32,
     small_below: u64,
     entries: Vec<Entry>,
+    /// Bytes of the file.
+    length: u64,
 }
 
 fn word(bytes: &[u8], at: usize) -> u32 {
@@ -47,6 +49,7 @@ fn broken() -> Error {
 impl<'f, R: Read + Seek> Compound<'f, R> {
     /// Reads the directory.
     pub fn open(file: &'f mut R) -> Result<Self, Error> {
+        let length = file.seek(SeekFrom::End(0))?;
         file.seek(SeekFrom::Start(0))?;
         let mut head = Vec::new();
         file.by_ref().take(512).read_to_end(&mut head)?;
@@ -62,6 +65,7 @@ impl<'f, R: Read + Seek> Compound<'f, R> {
             small_from: word(&head, 60),
             small_below: u64::from(word(&head, 56)),
             entries: Vec::new(),
+            length,
         };
         // Files over seven megabytes go on naming the sectors of the table in sectors of their own.
         let per = (all.sector / 4) as usize - 1;
@@ -193,6 +197,10 @@ impl<'f, R: Read + Seek> Compound<'f, R> {
 
     /// So many bytes from the sectors that follow one another; fewer if there are no more.
     fn chain(&mut self, from: u32, size: u64) -> Result<Vec<u8>, Error> {
+        // Sectors that follow one another in a circle would go on for as long as the size says.
+        if size > self.length.saturating_add(self.sector) {
+            return Err(broken());
+        }
         let mut out = Vec::new();
         let mut at = Some(from).filter(|n| *n < LAST);
         while let Some(n) = at.filter(|_| (out.len() as u64) < size) {

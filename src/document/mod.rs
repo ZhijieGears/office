@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use jiff::civil::DateTime;
 
-use crate::error::Error;
+use crate::error::{Error, Limit};
 use crate::kind::{self, Kind};
 use crate::package::{self, Relation};
 use crate::picture::Look;
@@ -234,6 +234,7 @@ impl Document {
             scan: Scan::new(Stream::new(cursor, options.unpacked), 1 << 20),
             directory,
             images: HashMap::new(),
+            left: options.unpacked,
         };
         let main = package::main_part(&mut parts.scan, &parts.directory)?;
         let main = main.ok_or_else(|| Error::damaged(""))?;
@@ -321,9 +322,18 @@ struct Parts<'f> {
     directory: Directory,
     /// Pictures read before, by the name of their part.
     images: HashMap<String, Arc<[u8]>>,
+    /// Bytes the document may still take: a few letters in a file can stand for many.
+    left: u64,
 }
 
 impl Parts<'_> {
+    /// Counts what goes into the document. Each piece of it takes some memory besides its text.
+    fn spend(&mut self, bytes: usize) -> Result<(), Error> {
+        let left = self.left.checked_sub(bytes as u64 + 32);
+        self.left = left.ok_or(Error::TooLarge(Limit::Unpacked))?;
+        Ok(())
+    }
+
     fn relations(&mut self, part: &str) -> Result<Vec<Relation>, Error> {
         package::relations(&mut self.scan, &self.directory, part)
     }
@@ -358,6 +368,7 @@ impl Parts<'_> {
         name: String,
         whole: bool,
     ) -> Result<Image, Error> {
+        self.spend(name.len())?;
         let mut image = Image {
             name,
             ..Image::default()

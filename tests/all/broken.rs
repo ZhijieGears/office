@@ -231,3 +231,59 @@ fn spoilt_bytes_of_old_files_have_an_answer() {
         }
     }
 }
+
+/// Files of some hundred bytes that would be gigabytes if what they say were done.
+#[test]
+fn little_files_do_not_become_large() {
+    #[cfg(feature = "formats")]
+    {
+        use crate::common::{bare, read};
+        let content = r#"<office:document-content><office:body><office:spreadsheet><table:table table:name="S"><table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#;
+        let kind: &[u8] = b"application/vnd.oasis.opendocument.spreadsheet";
+        let file = zip(&[("mimetype", kind), ("content.xml", content.as_bytes())]);
+        assert_eq!(read(file, &bare()).unwrap_err(), "too_large: repeats");
+        let styles = "<style>".repeat(200_000);
+        let page = format!(
+            "<html>{styles}<table><tr><td>{}</table>",
+            "&".repeat(500_000)
+        );
+        assert_eq!(read(page.into_bytes(), &bare()).unwrap_err(), "no_sheet");
+        // Sectors in a circle, and a size as large as can be said.
+        let mut old = data("formats/table.xls");
+        let at = old
+            .windows(18)
+            .position(|w| w == b"W\0o\0r\0k\0b\0o\0o\0k\0\0\0")
+            .unwrap();
+        old[at + 120..at + 124].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0x7F]);
+        assert_eq!(read(old, &bare()).unwrap_err(), "damaged");
+    }
+    #[cfg(feature = "document")]
+    {
+        use office::document::{Document, DocumentOptions};
+        let options = DocumentOptions {
+            unpacked: 1 << 20,
+            ..DocumentOptions::default()
+        };
+        let own = data("kinds/a.docx");
+        let word = |body: &str| {
+            let text = format!("<w:document><w:body>{body}</w:body></w:document>");
+            let mut parts = DOCUMENT.map(|n| (n, part(&own, n).into_bytes()));
+            parts[2].1 = text.into();
+            let whole: Vec<(&str, &[u8])> = parts.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+            Document::read(&zip(&whole), &options).map(|d| d.markdown().len())
+        };
+        let code = |body: &str| word(body).unwrap_err().to_string();
+        assert_eq!(code(&"<w:p/>".repeat(100_000)), "too_large: unpacked");
+        let wide = "<w:tc><w:tcPr><w:gridSpan w:val=\"999\"/></w:tcPr></w:tc>".repeat(2);
+        assert_eq!(
+            code(&format!("<w:tbl><w:tr>{wide}</w:tr></w:tbl>")),
+            "too_large: columns"
+        );
+        let begin = "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>".repeat(200);
+        assert_eq!(code(&format!("<w:p>{begin}</w:p>")), "too_large: depth");
+        let one = "<w:tc><w:tcPr><w:gridSpan w:val=\"999\"/></w:tcPr><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc>";
+        let rows = format!("<w:tr>{one}</w:tr>").repeat(5000);
+        let long = word(&format!("<w:tbl>{rows}</w:tbl>")).unwrap();
+        assert!(long < 20 << 20, "{long}");
+    }
+}

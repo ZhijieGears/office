@@ -6,7 +6,7 @@ use super::{
     Block, Document, DocumentOptions, Mark, Marked, Paragraph, Parts, Role, Table, TableCell,
     TableRow,
 };
-use crate::error::Error;
+use crate::error::{Error, Limit};
 use crate::package::Relation;
 use crate::xml::Tag;
 
@@ -190,7 +190,7 @@ impl Making<'_, '_> {
                     }
                     b"chart" => {
                         let image = super::Image {
-                            name: name.clone(),
+                            name: std::mem::take(&mut name),
                             ..super::Image::default()
                         };
                         self.image(image, out);
@@ -248,6 +248,10 @@ impl Making<'_, '_> {
                 }
                 let at = column;
                 column += 1;
+                self.parts.spend(0)?;
+                if column > 1000 {
+                    return Err(Error::TooLarge(Limit::Columns));
+                }
                 // Covered by the one before or above.
                 if tag.yes(b"hMerge", false) || tag.yes(b"vMerge", false) {
                     return Ok(());
@@ -281,6 +285,7 @@ impl Making<'_, '_> {
             if tag.local() != b"p" {
                 return Ok(());
             }
+            self.parts.spend(0)?;
             let mut paragraph = Paragraph::default();
             let mut level = 0;
             let mut sign = (place == Place::Points).then(|| "•".to_owned());
@@ -335,6 +340,16 @@ impl Making<'_, '_> {
                     bullet(&sign, &font)
                 };
             }
+            let links = paragraph.marks.iter().map(|m| match &m.what {
+                Marked::Link(to) => to.len(),
+                Marked::Bold
+                | Marked::Italic
+                | Marked::Struck
+                | Marked::Note(_)
+                | Marked::Image(_) => 0,
+            });
+            let size = paragraph.text.len() + links.sum::<usize>();
+            self.parts.spend(size)?;
             out.push(paragraph);
             Ok(())
         })
