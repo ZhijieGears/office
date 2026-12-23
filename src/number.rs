@@ -53,7 +53,7 @@ pub(crate) fn fits(text: &str) -> bool {
 pub(crate) fn fits_whole(n: i64) -> bool {
     let mut n = n.unsigned_abs();
     while n >= 10_u64.pow(DIGITS as u32) {
-        if n % 10 != 0 {
+        if !n.is_multiple_of(10) {
             return false;
         }
         n /= 10;

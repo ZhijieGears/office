@@ -1,8 +1,6 @@
 //! Things in things, a hundred thousand deep: refused where they are read, in a thread with little room for the calls that go into
 //! one another. A stack that runs over ends the whole program, and nothing can catch that.
 
-use crate::common::zip;
-
 /// A quarter of what a thread of Rust has; half of it without optimising, where every call takes several times as much.
 const LITTLE: usize = if cfg!(debug_assertions) {
     1 << 20
@@ -177,7 +175,7 @@ fn shapes_of_a_slide_in_one_another() {
                 r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:mc="mc"><p:cSld><p:spTree>{}</p:spTree></p:cSld></p:sld>"#,
                 nest(open, middle, close, deep)
             );
-            let file = zip(&[
+            let file = crate::common::zip(&[
                 ("[Content_Types].xml", types.as_bytes()),
                 ("_rels/.rels", root.as_bytes()),
                 ("p.xml", show.as_bytes()),
@@ -233,7 +231,7 @@ fn anything_in_other_tables_in_one_another() {
             let content = format!(
                 r#"<office:document-content><office:body><office:spreadsheet><table:table table:name="S">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
             );
-            zip(&[
+            crate::common::zip(&[
                 (
                     "mimetype",
                     b"application/vnd.oasis.opendocument.spreadsheet",

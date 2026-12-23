@@ -2249,9 +2249,10 @@ impl<'d> Render<'d> {
                     column: fill.column,
                     wrong,
                 };
-                let (formula, value) = match value {
-                    Value::Formula(formula, value) => (Some(kept(formula).map_err(bad)?), *value),
-                    value => (None, value),
+                let (formula, value) = if let Value::Formula(formula, value) = value {
+                    (Some(kept(formula).map_err(bad)?), *value)
+                } else {
+                    (None, value)
                 };
                 // The template says how a cell looks, and there is no part for more than a value and its formula.
                 if matches!(

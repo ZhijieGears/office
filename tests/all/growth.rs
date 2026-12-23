@@ -102,7 +102,7 @@ fn what_a_workbook_is_written_of() {
         let mut w = workbook();
         for n in 0..n {
             let column = Column::new("a").choices([format!("c{n}")]);
-            w.sheet(&format!("S{n}"), vec![column]).unwrap();
+            w.sheet(format!("S{n}"), vec![column]).unwrap();
             w.row([Value::Text("c")]).unwrap();
         }
         w.finish().unwrap();

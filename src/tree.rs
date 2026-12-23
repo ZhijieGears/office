@@ -125,6 +125,10 @@ impl Walk {
     }
 }
 
+/// What an element says of prefixes: the attribute, and what it stands for.
+#[cfg(any(feature = "edit", feature = "template"))]
+type Prefixes = BTreeMap<Vec<u8>, Vec<u8>>;
+
 /// A sheet whose rows and cells stand there in one way only, the one that is read, where it offered several (ISO/IEC 29500-3): two ways of
 /// one cell cannot both be changed.
 #[cfg(any(feature = "edit", feature = "template"))]
@@ -138,7 +142,7 @@ pub(crate) fn one_way(bytes: Vec<u8>) -> Option<Vec<u8>> {
     let mut copied = 0;
     let mut rows = false;
     // What was taken away around the place we are at: how deep it was, and what it said of prefixes.
-    let mut around: Vec<(u32, BTreeMap<Vec<u8>, Vec<u8>>)> = Vec::new();
+    let mut around: Vec<(u32, Prefixes)> = Vec::new();
     loop {
         let from = walk.at;
         let Piece::Tag(span) = walk.next(&bytes)? else {
