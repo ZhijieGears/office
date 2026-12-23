@@ -36,6 +36,16 @@ pub(crate) struct Content<R> {
     most_merged: usize,
 }
 
+/// What a cell says it holds.
+#[derive(Clone, Copy)]
+enum Holds {
+    Number,
+    Day,
+    Time,
+    Bool,
+    Text,
+}
+
 /// What a cell says before its text comes.
 struct Said {
     column: usize,
@@ -90,6 +100,8 @@ impl<R: Read + Seek> Content<R> {
                                 let style = tag.text(b"style-name").unwrap_or_default();
                                 let hidden = unseen.contains(&style);
                                 book.common.sheets.push(Sheet { name, hidden });
+                                // Between its rows there is nothing to look for yet.
+                                book.scan.behind(b"table>")?;
                             }
                         }
                         _ => {}
@@ -139,6 +151,9 @@ impl<R: Read + Seek> Content<R> {
                         (b"table", false) if !tag.empty() => {
                             deep += 1;
                             left -= usize::from(deep == 1);
+                            if left > 0 {
+                                self.scan.behind(b"table>")?;
+                            }
                         }
                         _ => {}
                     }
@@ -237,24 +252,36 @@ impl<R: Read + Seek> Content<R> {
     fn cell(&mut self, line: &mut Line, column: usize, times: u64) -> Result<(), Error> {
         let tag = self.scan.tag();
         let empty = tag.empty();
-        let kind = tag.get(b"value-type").unwrap_or_default().to_vec();
-        let value = match kind.as_slice() {
-            b"float" | b"percentage" | b"currency" => tag.text(b"value"),
-            b"date" => tag.text(b"date-value"),
-            b"time" => tag.text(b"time-value"),
-            b"boolean" => tag.text(b"boolean-value"),
-            _ => tag.text(b"string-value"),
+        let (mut kind, mut value, mut formula) = (&b""[..], None, None);
+        let (mut error, mut wide, mut high) = (false, 1, 1);
+        for (name, said) in tag.attributes() {
+            match xml::local(name) {
+                // LibreOffice says what is an error in an attribute of its own.
+                b"value-type" if said == b"error" => error = true,
+                b"value-type" => kind = said,
+                b"value" | b"date-value" | b"time-value" | b"boolean-value" | b"string-value" => {
+                    value = Some(said);
+                }
+                b"formula" => formula = Some(said),
+                b"number-columns-spanned" => wide = xml::digits(said).unwrap_or(1),
+                b"number-rows-spanned" => high = xml::digits(said).unwrap_or(1),
+                _ => {}
+            }
+        }
+        let text = |said: &[u8]| {
+            let mut out = String::new();
+            xml::unescape(said, &mut out).then_some(out)
         };
-        // LibreOffice says what is an error in an attribute of its own.
-        let mut kinds = tag
-            .attributes()
-            .filter(|(n, _)| xml::local(n) == b"value-type");
-        let error = kinds.any(|(_, v)| v == b"error");
-        // Which one it is, only the text shows.
-        let value = value.filter(|_| !error);
-        let formula = tag.text(b"formula").filter(|_| self.formulas);
-        let wide = crate::xml::Tag::number(tag, b"number-columns-spanned").unwrap_or(1);
-        let high = tag.number(b"number-rows-spanned").unwrap_or(1);
+        let formula = formula.filter(|_| self.formulas).and_then(text);
+        // Which error it is, only the text shows.
+        let value = value.filter(|_| !error).and_then(text);
+        let kind = match kind {
+            b"float" | b"percentage" | b"currency" => Holds::Number,
+            b"date" => Holds::Day,
+            b"time" => Holds::Time,
+            b"boolean" => Holds::Bool,
+            _ => Holds::Text,
+        };
         if (wide > 1 || high > 1) && !tag.local().starts_with(b"covered") {
             let (row, column) = (self.row as u32 + 1, column as u32);
             // Known already, where merged cells were looked for before the rows.
@@ -273,18 +300,18 @@ impl<R: Read + Seek> Content<R> {
             }
         }
         let from = line.text.len();
-        let slot = match (kind.as_slice(), value) {
-            (b"float" | b"percentage" | b"currency", Some(value)) => {
+        let slot = match (kind, value) {
+            (Holds::Number, Some(value)) => {
                 if !number::plain(&value, &mut line.text) {
                     return Err(self.scan.stream.damaged());
                 }
                 let (a, b) = line.since(from);
                 Some(Slot::Number(a, b))
             }
-            (b"date", Some(value)) => Some(iso(&value, line, from)),
-            (b"time", Some(value)) => Some(clock(&value, line)),
-            (b"boolean", Some(value)) => Some(Slot::Bool(value == "true")),
-            (_, Some(value)) => Some(text_slot(line, &value, error)),
+            (Holds::Day, Some(value)) => Some(iso(&value, line, from)),
+            (Holds::Time, Some(value)) => Some(clock(&value, line)),
+            (Holds::Bool, Some(value)) => Some(Slot::Bool(value == "true")),
+            (Holds::Text, Some(value)) => Some(text_slot(line, &value, error)),
             (_, None) => None,
         };
         let slot = if empty {

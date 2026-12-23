@@ -477,6 +477,15 @@ impl<'a> Row<'a> {
         line.text.get(found.1 as usize..found.2 as usize)
     }
 
+    /// Apart from the rest, which has to be small to be fast.
+    #[inline(never)]
+    fn shared(&self, n: u32) -> Cell<'a> {
+        let text = self.book.and_then(|b| b.texts.get(n));
+        text.filter(|t| !t.is_empty())
+            .map_or(Cell::Empty, Cell::Text)
+    }
+
+    #[inline]
     fn cell(&self, slot: Slot) -> Cell<'a> {
         let line = self.line;
         let text = |from: u32, to: u32| line.text.get(from as usize..to as usize);
@@ -485,11 +494,7 @@ impl<'a> Row<'a> {
             Slot::Text(a, b) => Cell::Text(text(a, b).unwrap_or_default()),
             Slot::Number(a, b) => Cell::Number(text(a, b).unwrap_or_default()),
             Slot::Error(a, b) => Cell::Error(text(a, b).unwrap_or_default()),
-            Slot::Shared(n) => self
-                .book
-                .and_then(|b| b.texts.get(n))
-                .filter(|t| !t.is_empty())
-                .map_or(Cell::Empty, Cell::Text),
+            Slot::Shared(n) => self.shared(n),
             Slot::Bool(yes) => Cell::Bool(yes),
             Slot::Date(day) => Cell::Date(day),
             Slot::DateTime(at) => Cell::DateTime(at),

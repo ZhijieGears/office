@@ -200,7 +200,7 @@ impl<R: Read + Seek> Scan<R> {
         Tag(self.bytes())
     }
 
-    /// Goes on, without looking at anything between, to right in front of the next tag of this name; false where there is none.
+    /// Goes on, without looking at anything between, to right in front of the next tag of this name, one that closes too; false where there is none.
     pub fn behind(&mut self, name: &[u8]) -> Result<bool, Error> {
         loop {
             let rest = self.rest();
@@ -211,6 +211,7 @@ impl<R: Read + Seek> Scan<R> {
                 };
                 // Only a prefix may stand between; else it is part of a text.
                 let prefix = before.get(open + 1..).unwrap_or_default();
+                let prefix = prefix.strip_prefix(b"/").unwrap_or(prefix);
                 let letters = prefix.strip_suffix(b":").unwrap_or(prefix);
                 if letters.iter().all(u8::is_ascii_alphanumeric)
                     && (prefix.is_empty() || prefix.len() > letters.len())

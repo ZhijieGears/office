@@ -339,7 +339,7 @@ impl Edit {
         new.insert(key(TYPES), package::add(Some(&listed), &types, String::new));
         let mut zip = zip::Writer::new(out, 6);
         let mut stream = Stream::new(Cursor::new(self.file.as_slice()), self.unpacked);
-        let pack = |bytes: &[u8]| zip::pack(&mut Compress::new(Compression::new(6), false), bytes);
+        let pack = |bytes: &[u8]| zip::pack(&mut Compress::new(Compression::new(3), false), bytes);
         for entry in &self.directory.entries {
             if entry.name.ends_with('/') || gone.contains(&key(&entry.name)) {
                 continue;
@@ -444,16 +444,9 @@ impl Edit {
             types.push("<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>".to_owned());
             let id = format!("{tag}v");
             relate(&id, "vmlDrawing", &part);
-            let mut tree =
-                Tree::parse(std::mem::take(bytes)).ok_or_else(|| Error::damaged(&sheet.part))?;
-            let root = tree.root();
-            let name = tree.tag(root).name().to_vec();
-            let prefix =
-                String::from_utf8_lossy(name.strip_suffix(b"worksheet").unwrap_or_default())
-                    .into_owned();
+            let (at, prefix) = place(bytes).ok_or_else(|| Error::damaged(&sheet.part))?;
             let line = format!("<{prefix}legacyDrawing xmlns:r=\"{OFFICE}\" r:id=\"{id}\"/>");
-            tree.insert(root, line.as_bytes(), &BEHIND);
-            *bytes = tree.written();
+            bytes.splice(at..at, line.into_bytes());
         }
         if !relations.is_empty() {
             let name = relations_of(&sheet.part);
@@ -512,6 +505,33 @@ fn merged(bytes: &[u8]) -> Option<Vec<(Place, Place)>> {
         all.extend(xml::Tag(rest.get(..end)?).get(b"ref").and_then(area));
     }
     Some(all)
+}
+
+/// Where the boxes of the notes are to be named in a sheet, and what stands before the names of its elements. Only what is behind the rows is looked at.
+fn place(bytes: &[u8]) -> Option<(usize, String)> {
+    let mut walk = Walk {
+        at: memchr::memmem::rfind(bytes, b"sheetData")?,
+    };
+    walk.at += memchr::memchr(b'>', bytes.get(walk.at..)?)? + 1;
+    let mut deep = 0;
+    loop {
+        let from = walk.at;
+        let Piece::Tag(span) = walk.next(bytes).filter(|p| *p != Piece::End)? else {
+            continue;
+        };
+        let tag = tag(bytes, span);
+        let known = BEHIND.contains(&tag.local());
+        if deep == 0 && (tag.closes() || known) {
+            let name = tag.name();
+            let prefix = name.get(..name.len() - tag.local().len())?;
+            return Some((from, String::from_utf8_lossy(prefix).into_owned()));
+        }
+        if tag.closes() {
+            deep -= 1;
+        } else if !tag.empty() {
+            deep += 1;
+        }
+    }
 }
 
 /// The part with the boxes of the notes of a sheet: that of the element `legacyDrawing`, not that of its headers.
