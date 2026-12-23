@@ -2,7 +2,7 @@
 
 Excel, CSV, Word and PowerPoint files for programs written in Rust:
 
-- **Tables**: reads `.xlsx` and `.csv` row by row, and writes them row by row, in a few megabytes of memory however many rows there are. Feature `formats`: reads `.xls`, `.xlsb`, `.ods` too, and web pages that call themselves `.xls`.
+- **Tables**: reads `.xlsx` and `.csv` row by row, and writes them row by row, in a few megabytes of memory however many rows there are. Feature `formats`: reads `.xls`, `.xlsb`, `.ods` too, and the web pages and the XML of Excel 2003 that call themselves `.xls`.
 - **Changes** (feature `edit`): puts values and notes into a workbook somebody made; all else in it stays.
 - **Templates** (feature `template`): fills in Word and Excel files that people made themselves and marked with `{{field}}`.
 - **Text** (feature `document`): what stands in a Word document or a PowerPoint presentation, as plain text, Markdown or structure.
@@ -16,20 +16,10 @@ What it does **not** do: reckon formulas, make pivot tables, run macros, turn fi
 ```toml
 [dependencies]
 office = { git = "https://github.com/ZhijieGears/office", tag = "v0.2.0", features = ["formats", "edit", "template", "document", "password"] }
+jiff = "1" # the days and times in what is read and written
 ```
 
-Take only the features you use. Rows count from 1, as people see them; columns from 0. Colours are `0xRRGGBB`.
-
-Coming from 0.1.0:
-
-| Was | Is |
-| --- | --- |
-| Templates always there | Feature `template` |
-| `WorkbookOptions { freeze, filter }` | `SheetOptions { freeze, filter }`, given to `sheet` in place of the name |
-| `Header` is `Copy`, `Source::Workbook` | `Header` is `Clone`, `Source::Workbook(kind)` |
-| `column(name)` finds the exact name | Whatever the case and the space in it |
-| A web page called `.xls` read as CSV | `wrong_kind`, or read as a table with `formats` |
-| `Money` of more than 15 digits written as a number that loses some | Written as text, like other long numbers |
+Take only the features you use. Rows count from 1, as people see them; columns from 0. Colours are `0xRRGGBB`. What changed between versions is in `CHANGELOG.md`; what this crate was measured and compared with, in `TRIED.md`.
 
 ## Read a table
 
@@ -104,7 +94,7 @@ fn prices(file: impl std::io::Read + std::io::Seek) -> Result<Vec<String>, Strin
 | `pictures()` | The pictures of the sheet, each with `row`, `column`, `name`, `extension` and `bytes`: those that lie on it by their upper left corner, and those put into a cell by Excel or WPS Office. Only of `.xlsx`. The rows begin again behind it |
 | `into_inner()` | The file back |
 
-The `Row` and its cells live until the next `next()`. A `Row` has `number()` (what a spreadsheet shows at its side; empty rows count), `line()` (where it begins in a CSV file), `is_hidden()`, `len()`, `get(column)` (a `Cell` by value; `Cell::Empty` behind the last), `iter()`, `format(column)` (the number format, for example `0.00%`; empty for an empty cell and for `.ods`) and `formula(column)` (without its `=`, if `formulas` asked for it). Cells beyond the header are there as well; at the end of a row, those with only space in them are left out. `cell.text()` gives any cell as words, `cell.is_blank()` whether it has more than space.
+The `Row` and its cells live until the next `next()`. A `Row` has `number()` (what a spreadsheet shows at its side; empty rows count; the rows come in the order of the file, which is that of their numbers in what spreadsheet programs write), `line()` (where it begins in a CSV file), `is_hidden()`, `len()`, `get(column)` (a `Cell` by value; `Cell::Empty` behind the last), `iter()`, `format(column)` (the number format, for example `0.00%`; empty for an empty cell and for `.ods`) and `formula(column)` (without its `=`, if `formulas` asked for it). Cells beyond the header are there as well; at the end of a row, those with only space in them are left out. `cell.text()` gives any cell as words, `cell.is_blank()` whether it has more than space.
 
 | `ReadOptions` | Default | |
 | --- | --- | --- |
@@ -120,7 +110,7 @@ How cells are read:
 | In the file | You get |
 | --- | --- |
 | A number | `Number` with its decimal text, rounded to the 15 digits a workbook vouches for, so `0.30000000000000004` is `0.3`. Whole numbers up to 2^53 stay whole |
-| A number whose format shows a day or a time | `Date`, `DateTime`, `Time`, or `Duration` for formats like `[h]:mm`, by the calendar of the file (from 1900 or 1904). A whole number in a format with days only is a `Date`; with hours in it, a `DateTime` even at midnight |
+| A number whose format shows a day or a time | `Date`, `DateTime`, `Time`, or `Duration` for formats like `[h]:mm`, by the calendar of the file (from 1900 or 1904). A whole number in a format with days only is a `Date`; with hours in it, a `DateTime` even at midnight. What is no real day stays a `Number`: below 1, and 60, the 29 February 1900 that never was |
 | A number typed as text, a text that looks like a number | What the file says: `Text` or `Number`. Nothing is guessed; see [`Habits`](#numbers-and-days-typed-as-text) |
 | A formula | The value it had when the file was saved; `Empty` if no program ever reckoned it: with `formulas` you can tell |
 | `#N/A`, `#REF!` | `Error` |
@@ -130,13 +120,13 @@ How a CSV file is understood, where nothing was said:
 
 | Question | Answer |
 | --- | --- |
-| Encoding | Its byte order mark, else UTF-8 if all of it is, else UTF-16 by its zeros, else the likeliest of the encodings browsers know. GBK is reported as `gb18030`, which contains it |
+| Encoding | Its byte order mark, else UTF-8 if all of it is, else UTF-16 by its zeros, else the likeliest of the encodings browsers know. GBK is reported as `gb18030`, which contains it. That is a guess, and with few letters beyond English often a wrong one: say `encoding` or `country` where you know |
 | Delimiter | Of `,` `;` tab and the vertical bar, the one that gives the first hundred rows the same length with cells that look like cells. A first line `sep=;` decides it and is no row |
 | Quotes | `"` counts only at the beginning of a cell; inside, `""` is one. Text behind the closing quote belongs to the cell |
 | A quote that is never closed | An error with its line, instead of the rest of the file in one cell |
 | Bytes that are nothing in the encoding | An error with its line; U+FFFD instead with `lossy` |
 
-With `formats`: of `.xls` (Excel 5 to 2003) the workbook is held in memory; a web page has one sheet for each table, `Table 1` and so on; formulas and pictures are not read, those of `.ods` excepted.
+With `formats`: of `.xls` (Excel 5 to 2003), of web pages and of the XML of Excel 2003 everything is held in memory; a web page has one sheet for each table, `Table 1` and so on; formulas and pictures are not read, those of `.ods` excepted.
 
 ### Numbers and days typed as text
 
@@ -184,32 +174,32 @@ let file: Vec<u8> = table.finish()?;
 | `Value` | In a workbook | In a CSV file |
 | --- | --- | --- |
 | `Text("…")` | Text, never a formula | The text; `'` in front if it begins like a formula (`guard`) |
-| `Number("12.50")`, `Int(7)` | A number; as text if it has more than 15 digits that count | The digits |
+| `Number("12.50")`, `Int(7)` | A number; as text if it has more than 15 digits that count, since Excel would lose the rest (`12345678901234567`, not `100000000000000000`) | The digits |
 | `Money(1250, "EUR")` | The number 12.50, with the decimals of its currency (ISO 4217) | `12.50` |
 | `Date`, `DateTime`, `Time`, `Duration` | A real day or time; days before 1900 as text | `2026-03-05`, `2026-03-05 08:30:00`, `08:30:00`, `36:10:00` |
 | `Bool` | True or false | `true`, `false` |
-| `Link(text, address)` | A link, for `http`, `https` and `mailto` | The text |
+| `Link(text, address)` | A link, for `http`, `https` and `mailto` with at most 2079 characters, the first 65530 of a sheet; only its text otherwise | The text |
 | `Empty` | Nothing | Nothing |
 | `Picture(&bytes)` | A PNG, JPEG or GIF as large as fits the cell | Nothing |
-| `Formula("B2*C2", &value)` | The formula, in English and with commas, and what it comes to. `next_row()` tells the number of the row. Never put somebody else's text into one | The value |
+| `Formula("B2*C2", &value)` | The formula, in English and with commas, and what it comes to. `next_row()` tells the number of the row. Never put somebody else's text into one. Functions newer than Excel 2007 are named as Excel shows them (`XLOOKUP(…)`); one that gives many values, such as `FILTER`, shows only the first of them | The value |
 | `Styled(&value, &style)`, `Noted(&value, "…")`, `Over(&value, rows, columns)` | The value looking otherwise; with a note to point at; in a cell that covers so many rows and columns, which have to be left empty | The value |
 
-A row with a value that cannot be written gives an error and is left out whole; the next can be written. `row_with(&RowOptions { style, level, hidden, height }, values)` says something of a whole row; rows of one `level` (1 to 7) can be folded away together.
+A row with a value that cannot be written gives an error and is left out whole; the next can be written. `Number` and `Text` borrow their text (`Value` is `Copy`): keep the strings as long as the row is being put together. `row_with(&RowOptions { style, level, hidden, height }, values)` says something of a whole row; rows of one `level` (1 to 7) can be folded away together.
 
 | `Column::new("Name")` and then | |
 | --- | --- |
 | `decimals(2)`, `currency()` | Separators and so many decimals; the code of the currency behind amounts |
-| `format("0.0%")` | Any number format of Excel; `"@"` keeps what people type as text, `"[$€-407] #,##0.00;[Red]-[$€-407] #,##0.00"` has a sign in front and red for less than nothing |
-| `width(20.0)`, `wrap()`, `hidden()`, `level(1)` | Without a width, as wide as its longest text among the first thousand rows, from 8 to 60 digits |
+| `format("0.0%")` | Any number format of Excel, for all numbers of the column, days and times too; `"@"` keeps what people type as text, `"[$€-407] #,##0.00;[Red]-[$€-407] #,##0.00"` has a sign in front and red for less than nothing |
+| `width(20.0)`, `wrap()`, `hidden()`, `level(1)` | Without a width, as wide as its longest text among the first thousand rows, from 8 to 60 digits; at most 255 |
 | `style(Style { .. })` | How its cells look |
 | `under("January")` | A name above it that it shares with its neighbours |
-| `total(Total::Sum)` | Below the last row, a formula with its value that counts what a filter leaves: `Sum`, `Average`, `Count`, `Least`, `Most`. Amounts have to be in one currency |
+| `total(Total::Sum)` | Below the last row, a formula with its value: `Sum`, `Average`, `Count`, `Least`, `Most`. It counts what a filter leaves, and rows that are hidden or folded away as well. Amounts have to be in one currency; a number too long to be one is an error (`total`) instead of missing in the sum |
 | `when(When::Above("500".into()), style)` | Cells that stand out, looked at again when something changes: `Above`, `Below`, `Is`, `Contains`, `Empty`, `Twice`, `Formula` |
 | `bars(0x9BC2E6)`, `shades(least, most)` | Bars behind the numbers; colours from the smallest to the largest |
 | `choices([…])`, `check(Check::Whole { least: Some(1), most: None })` | What people may type: a list, or `Whole`, `Number`, `Day`, `Length`, `Unique`, `Formula` |
 | `help("…")`, `refusal("…")`, `input()` | What is said while somebody types and when it is refused; open though the sheet is protected |
 
-A `Formula` of a `When` or a `Check` is the same for each row, with `{row}` for its number: `C{row}>=B{row}`. A `Style` has `bold`, `italic`, `underline`, `strike`, `size`, `color`, `fill`, `align`, `middle`, `wrap`, `border` (`Above`, `Around`) and `format`; what it does not say stays: a cell over its row, a row over its column.
+A `Formula` of a `When` or a `Check` is the same for each row, with `{row}` for its number: `C{row}>=B{row}`. A `Style` has `bold`, `italic`, `underline`, `strike`, `middle`, `wrap` (each a `bool`), and `size`, `color`, `fill`, `align`, `border` (`Above`, `Around`) and `format` (each an `Option`); what it does not say stays: a cell over its row, a row over its column.
 
 More of the sheet is said by `SheetOptions` in place of its name:
 
@@ -243,16 +233,16 @@ table.row([Value::Text("January"), Value::Styled(&Value::Noted(&Value::Int(1200)
 | `total` | none | What stands in front of the totals |
 | `when` | none | Rows that stand out, by a formula |
 | `charts` | none | `Chart { kind, title, labels, values, stacked, at, size }` of its columns: `Columns`, `Bars`, `Lines`, `Areas`, `Pie`; right of the rows if `at` does not say where |
-| `protect`, `password` | `false`, none | People can change only the columns with `input()`. It keeps them from slips, not from wanting to |
+| `protect`, `password: Option<String>` | `false`, none | People can change only the columns with `input()`. It keeps them from slips, not from wanting to |
 | `hidden`, `right_to_left`, `summary_above` | `false` | Out of sight; for Arabic and Hebrew; rows folded away belong to the one above |
-| `print: Print { .. }` | | `paper` (`A3`, `A4`, `A5`, `Letter`, `Legal`), `landscape`, `one_wide` (all columns on one page), `repeat: true` (the names on every page), `header` and `footer` in Excel's codes: `&L` `&C` `&R` left, middle, right, `&P` page, `&N` pages, `&D` day, `&&` an `&` |
+| `print: Print { .. }` | | `paper` (`Some(Paper::A4)`, or `A3`, `A5`, `Letter`, `Legal`; without one that of the reader's printer), `landscape`, `one_wide` (all columns on one page), `repeat: true` (the names on every page), `header` and `footer` in Excel's codes: `&L` `&C` `&R` left, middle, right, `&P` page, `&N` pages, `&D` day, `&&` an `&` |
 
 | Options of the file | Default | |
 | --- | --- | --- |
-| `WorkbookOptions` | | `level: 3` (how hard it is packed, 1 to 9: more takes twice as long for a twentieth less); `local_dates: false` (days as each reader's country writes them, else `2026-03-05`); `title`, `creator`, `created` for its properties |
+| `WorkbookOptions` | | `level: 3` (how hard it is packed, 1 to 9: more takes twice as long for a twentieth less); `local_dates: false` (days as each reader's country writes them, else `2026-03-05`); `title`, `creator` (each an `Option<String>`) and `created` for its properties |
 | `CsvOptions` | | `delimiter: b','`, `decimal: b'.'` (Excel in most of Europe wants `;` and `,`), `encoding: "utf-8"`, `mark: true`, `guard: true`, `quote_all: false` |
 
-Sheets with `choices` have them in a hidden sheet `_choices`. What the `guard` puts in front is seen by programs that read the file: switch it off for those, never for people. OWASP warns that Excel may take it off when a CSV file is saved again; a workbook has no such trouble.
+Sheets with `choices` have them in a hidden sheet `_choices`. The `guard` puts `'` in front of `=`, `+`, `-`, `@`, control characters and their full-width forms at the beginning of a text. It is seen by programs that read the file: switch it off for those, never for people. OWASP warns that Excel may take it off when a CSV file is saved again; a workbook has no such trouble.
 
 ## Change a workbook
 
@@ -271,7 +261,7 @@ let file: Vec<u8> = book.save(Vec::new())?;
 # Ok::<(), office::Error>(())
 ```
 
-For filling in the sheet a customer sent, and for giving a file that could not be read back with what is wrong at each cell. `.xlsx` and `.xltx`, with macros or without. Everything that is not named stays as it was, known here or not. `set` keeps the look of the cell; `mark` leaves its value alone; a note takes the place of the one that was there. Formulas are reckoned when Excel opens the file; until then those that depend on a changed cell show what they did. Refused are cells that lie under others (`covered`), names of the columns of Excel tables (`header`) and parts of formulas that fill several cells (`array`). An Excel table does not grow by itself, and a digital signature of the file no longer fits.
+For filling in the sheet a customer sent, and for giving a file that could not be read back with what is wrong at each cell. `.xlsx` and `.xltx`, with macros or without. Everything that is not named stays as it was, known here or not. `set` keeps the look of the cell, and gives a new one that of its row or column; it takes every `Value` but `Picture` and `Over`, and a link that can be none is an error (`link`). `mark` leaves the value alone; a note takes the place of the one that was there. Formulas are reckoned when Excel opens the file; until then those that depend on a changed cell show what they did. Refused are cells that lie under others (`covered`), names of the columns of Excel tables (`header`) and parts of formulas that fill several cells (`array`). An Excel table does not grow by itself, and a digital signature of the file no longer fits.
 
 ## Fill in a template
 
@@ -280,7 +270,7 @@ People write marks into their own file. A mark may be formatted like any text: w
 | Mark | What it does |
 | --- | --- |
 | `{{customer}}` | The text of the field. `{{customer.city}}` is a field of a record |
-| `{{total.number}}` | In Excel, alone in its cell: the value itself, a number or a day that formulas can use. It looks as the cell is formatted; a day in a cell without a format gets the short one of the reader's country. If `total` is a record with a field `number`, that field is meant |
+| `{{total.number}}` | In Excel, alone in its cell: the value itself, a number or a day that formulas can use. A `Value::Formula` comes with its formula. It looks as the cell is formatted; a day in a cell without a format gets the short one of the reader's country. If `total` is a record with a field `number`, that field is meant |
 | `{{#lines}}` … `{{/lines}}` | Repeats what is between, once for each row of the list |
 | `{{?note}}` … `{{/note}}` | Keeps what is between only if the field has something in it |
 | `{{^note}}` … `{{/note}}` | Keeps it only if it has nothing |
@@ -291,13 +281,13 @@ What is repeated or kept depends on where the two marks stand:
 
 | Both marks stand | What is between |
 | --- | --- |
-| In one paragraph, or one cell of a sheet | The text |
+| In one paragraph, or one cell of a sheet | The text. **To repeat a row, put the two marks in different cells** |
 | In different cells of one table row or sheet row | The whole row |
 | In different rows of one table or sheet | These rows, whole |
 | In different paragraphs of one text or cell | The paragraphs and tables from one to the other, whole |
 | Anywhere else | A problem: `crossed` |
 
-A row or a paragraph that holds only such a mark goes away, so marks may stand on lines of their own.
+A list with nothing between its two marks in one text is `crossed`: it was meant to repeat the row. A row or a paragraph that holds only such a mark goes away, so marks may stand on lines of their own.
 
 A name is looked for in the innermost list first, then outwards. A field has nothing in it if it is not there, is empty, is a list without rows, or its value is `Value::Bool(false)`. Colons, slashes, question marks and hashes of Chinese keyboards (`：` `／` `？` `＃`) count as well. `Words` replaces `image` and `number` by words of another language.
 
@@ -347,7 +337,7 @@ order
     .set("due", Data::Value("5 March".into(), Value::Date(jiff::civil::date(2026, 3, 5))));
 ```
 
-A `Data::Value` is a text for `{{due}}` and the value, of the same `Value` as above, for `{{due.number}}`: the program writes the text in the language of its reader. In `List::push`, fields left out at the end hold nothing, and more than there are names are not taken.
+A `Data::Value` is a text (a `Cow`, so `"…".into()`) for `{{due}}` and the value, of the same `Value` as above, for `{{due.number}}`: the program writes the text in the language of its reader. A `Value` borrows its text: whoever makes numbers into strings for a `Record` keeps the strings beside it. In `List::push`, fields left out at the end hold nothing, and more than there are names are not taken.
 
 Keep an opened `Template` and fill it as often as you like, from several threads at once: everything that can be prepared is, and parts without a mark are copied as they are packed. `Template::size()` says how many bytes it takes, for a cache.
 
@@ -377,10 +367,11 @@ assert_eq!(problems[1].fault, Fault::Outside);
 | --- | --- |
 | `unfinished` | `{{` without `}}`, or a mark that is none |
 | `not_closed`, `not_opened` | A `{{#…}}`, `{{?…}}` or `{{^…}}` without its end, or an end without its beginning |
-| `crossed` | The two marks stand where nothing whole is between them |
+| `crossed` | The two marks stand where nothing whole is between them, or a list has nothing between them in one text |
 | `too_deep` | Sections in sections, more than 32 deep |
 | `misplaced` | A mark that cannot stand there: in a formula, a picture beside other text in Excel, anything in the header of an Excel table, a section around a whole Excel table; by `check` also `.number` in Word or beside other text |
 | `revision`, `comment` | Changes nobody accepted yet, or a comment: they would end up in the filled file |
+| `unclear` | A formula in a repeated row names the row above by a place of another column, as `A4` in `B5`: whether that or the line before is meant cannot be known. `$A$4` says the first; a balance names its own column (below) |
 | `unknown` | `check`: no such field |
 | `outside` | `check`: a field of a list, outside its `{{#…}}` |
 | `wrong_sort` | `check`: `#` on what is no list, `image:` on what is no picture, a list or a picture as text |
@@ -388,8 +379,8 @@ assert_eq!(problems[1].fault, Fault::Outside);
 What happens to the rest of a file:
 
 - **Word**: marks are found in text, tables, headers, footers, footnotes, endnotes and text boxes. A line feed in a text becomes a line break, a tab a tab; characters that XML cannot hold are left out. A picture is at most as wide as its page or table cell. Tables of contents and page numbers are renewed by Word, not here.
-- **Excel**: marks are found in cells and in what is printed above and below the pages. What is filled in is text, never a formula. When rows are repeated or left out, everything below moves, and formulas, merged cells, conditional formats, validations, links, named ranges, print areas, tables, comments, charts and pictures follow. A picture or chart over a repeated row stays once.
-- **Formulas**: a range around a repeated row grows with it. In functions that add up or count, also a single cell means all its copies: `=SUM(D5)` adds up all lines, and only the lines, even if sums of groups stand between them. Without any line they are given an empty cell, the last of the column: `=SUM(D1048576)`, so a sum is 0; elsewhere a cell that is gone is `#REF!`, as in Excel. A formula in a repeated row means the cells of its own copy. Formulas are reckoned when the file is opened: until then they have no value, and a program that only reads values finds none.
+- **Excel**: marks are found in cells and in what is printed above and below the pages. What is filled in as text is never a formula. When rows are repeated or left out, everything below moves, and formulas, merged cells, conditional formats, validations, links, named ranges, print areas, tables, comments, charts and pictures follow. A picture or chart over a repeated row stays once.
+- **Formulas**: a range around a repeated row grows with it. A formula that names its own column in the row above goes on from line to line: `=B4+C5` in B5 is a balance that runs. In functions that add up or count, also a single cell means all its copies: `=SUM(D5)` adds up all lines, and only the lines, even if sums of groups stand between them. Without any line they are given an empty cell, the last of the column: `=SUM(D1048576)`, so a sum is 0; elsewhere a cell that is gone is `#REF!`, as in Excel. A formula in a repeated row means the cells of its own copy. Formulas are reckoned when the file is opened: until then they have no value, and a program that only reads values finds none.
 - **An Excel table** cannot be without a row: without any line, an empty one stays.
 - **Refused** when opened: files with macros (`wrong_kind`); linked files, embedded objects, data connections, and fields of Word that fetch something or start a program (`refused`). The numbers behind a chart in Word may stay embedded. The name of the Word template a document was once made from is removed.
 - A `.dotx` becomes a `.docx`, a `.xltx` a `.xlsx`: `Template::kind()` says which.
@@ -421,7 +412,7 @@ fn headings(file: &[u8]) -> Result<Vec<String>, office::Error> {
 | `notes` | Foot- and endnotes, in the order they are referred to |
 | `comments` | Each with `author`, `at`, `text`, `about` (the text it is about), `answers` (another), `done` |
 | `changes` | Tracked changes nobody accepted yet: `deleted` or put in, `author`, `at`, `text` |
-| `images` | Each with `name` (what people wrote about it) and `extension`; `bytes` if `DocumentOptions { pictures: true, .. }` |
+| `images` | Each with `name` (what people wrote about it) and `extension`; `bytes` is `Some` with `DocumentOptions { pictures: true, .. }` |
 | `title`, `creator`, `created`, `changed`, `kind`, `hidden` | From its properties; whether some text is hidden, which is left out |
 
 A `Paragraph` has a `role` (`Text`, `Title`, `Heading(1..=9)`, `Item(depth)`, `Contents` for a line of a table of contents, which `text` and `markdown` leave out), its `label` (the number or sign Word shows in front: `2.1`, `(a)`, `第三条`, `•`), `text`, and `marks` over parts of the text: `Bold`, `Italic`, `Struck`, `Link`, `Note`, `Image`. A `TableCell` has the `column` it begins in and how many `columns` and `rows` it covers.
@@ -441,7 +432,7 @@ assert!(matches!(office::unlock(&locked, "guess"), Err(office::Error::Password))
 # Ok::<(), office::Error>(())
 ```
 
-For Word, Excel and PowerPoint files since 2007. `lock` does what Office does: AES with 256 bits, and a password hashed 100000 times, which takes a twentieth of a second, here as for who guesses. The locks of `.xls`, `.doc` and OpenDocument are others and not opened.
+For Word, Excel and PowerPoint files since 2007. `lock` does what Office does: AES with 256 bits, and a password hashed 100000 times, which takes a twentieth of a second, here as for who guesses. A file somebody changed since is `damaged`; files locked the older way (`standard`, of Office 2007) have nothing to tell that by. The locks of `.xls`, `.doc` and OpenDocument are others and not opened.
 
 ## Tell what a file is
 
@@ -471,12 +462,13 @@ Word, Excel and PowerPoint in all their forms, with macros even if the file call
 | `bad_text` | `{ line }` | A CSV file has bytes that are nothing in its encoding | Show the line |
 | `open_quote` | `{ line }` | A CSV file has a quote that is never closed | Show the line |
 | `unknown_encoding` | `(String)` | No such encoding, or one that cannot be written | Fix the call |
+| `bad_option` | `(&str)` | A `delimiter`, `decimal`, `quote` or `escape` of a CSV file that cannot be one | Fix the call |
 | `no_sheet`, `no_header` | | No sheet of that name or number, or none that people see; no row that could be the header | Show `sheets()` |
 | `bad_name` | `(String)` | A name no sheet can have, or one there is already; in an Excel table, a column without one or with that of another | Choose another |
-| `bad_value` | `{ row, column, wrong }` | A value that cannot be written, or something said of a column (then `row` is 0): `number` (no decimal), `currency` (no code, or two in one total), `long`, `character` (not in the encoding), `columns` (more than there are), `covered` (one cell over another that is not empty, or in an Excel table), `picture`, `styles` (more than 64000 looks), `header`, `array` | Fix the value |
+| `bad_value` | `{ row, column, wrong }` | A value that cannot be written, or something said of a column (then `row` is 0): `number` (no decimal), `currency` (no code, or two in one total), `long`, `character` (not in the encoding), `columns` (more than there are), `covered` (one cell over another that is not empty, or in an Excel table), `picture`, `styles` (more than 64000 looks), `format` (no number format), `size` (no width or height), `total` (a number or day its total would miss), `link`, `header`, `array` | Fix the value |
 | `refused` | `{ part }` | A template that brings in something from outside | Ask for a file without |
 | `bad_template` | `(Box<Problem>)` | `fill` on a template with problems; the first | Show `problems()` |
-| `bad_data` | `{ mark }` | What is filled in does not fit its mark: a picture that is none, a list as text | Fix the data |
+| `bad_data` | `{ mark, rows }` | What is filled in does not fit its mark: a picture that is none, a list as text; `rows` are those of the lists around it, from 1, the outermost first | Fix the data |
 
 ## Limits
 
@@ -490,51 +482,12 @@ A file from outside may say anything of itself: limits count what really comes o
 | `unpacked`: all parts that are read, unpacked; `pictures`: those of a sheet | 2 GiB; 256 MiB |
 | Cells filled in by `repeat_merged` | 16 times the `rows` |
 | `DocumentOptions { unpacked, .. }`; elements within one another | 256 MiB; 200 |
-| Parts of an archive; its size unpacked, for `kind` | 10000; 1 GiB, and 200 times its size |
+| Parts of an archive; its size unpacked as its directory says it, for `kind` alone, which unpacks next to nothing: all other functions count what comes out | 10000; 1 GiB, and 200 times its size |
 | `TemplateOptions { unpacked, repeats, output }`: a template unpacked; repeats in one filling; bytes written, unpacked | 256 MiB; 1000000; 1 GiB |
 
-Measured on one core of a laptop (Intel Core i5-12450H, 100000 rows of 10 columns: 4 texts, 4 amounts, a day, a yes or no), and with a million rows ten times as long in the same memory:
-
-| | Time | Memory at most |
-| --- | --- | --- |
-| Read `.xlsx`, 6 MB | 0.10 s | 4 MB, and the shared texts of the file |
-| Write `.xlsx` | 0.19 s | 5 MB |
-| Read `.csv`, 15 MB; write it | 0.02 s; 0.04 s | 4 MB |
-| Read 60000 such rows of `.xls`, of `.ods` | 0.07 s; 0.27 s | Twice the file, which has 11 MB; 7 MB |
-| Mark 1000 cells of those 100000 rows (`Edit`) | 0.27 s | 150 MB |
-| Open a template of two sheets or two pages | 0.0005 s | about its size |
-| Fill in a Word quote of 5 lines; of 5000 lines | 0.001 s; 0.011 s | 1 MB, and the data |
-| Fill in an Excel sheet with 100000 lines of 6 cells | 0.26 s | 1 MB, and the data |
-| Text of a Word file of 3000 paragraphs and a table of 5000 cells | 0.007 s | 9 MB |
-| Lock and unlock 7 MB | 0.07 s | 30 MB |
-
-## What was tried
-
-- **Written workbooks**: Microsoft's own validator (Open XML SDK 3, for Microsoft 365) finds nothing wrong in files with one of everything; openpyxl and LibreOffice 26.2.6 read what was written, and the pages LibreOffice makes of them were looked at.
-- **Read workbooks**: the test files of Apache POI and calamine, cell by cell with formulas and merged cells: 422 `.xlsx` and `.xlsm` against openpyxl, 438 `.xls` against xlrd (1.1 and 2.2 million cells; what differs, some hundred cells, was looked at: times on no day, sheets of macros, links to other files), `.xlsb` and 73 `.ods` against LibreOffice. Two of Excel 3 and 4 are not read.
-- **CSV**: 29 files in 25 encodings against Python; what stands between the columns of 97 real files (the survey of the Pollock benchmark): 95 as said there, clevercsv 96, DuckDB 93.
-- **Changed workbooks**: 339 of the files of POI, five cells each, a note and a look: the validator finds nothing new but where the file was broken before, and openpyxl finds all else as it was.
-- **Text**: 120 Word files against mammoth and LibreOffice, 87 presentations against python-pptx: every letter those find is there; what LibreOffice shows besides was deleted while changes were tracked.
-- **Passwords**: what is locked here msoffcrypto-tool opens and finds whole, and the other way round; what says how a file is locked is byte for byte what Office writes.
-- **Templates**: filled in and looked at with LibreOffice, read with openpyxl and python-docx.
-- **Broken files**: 1,400,000 spoilt ones made of 1,000 real ones, through everything here: no panic, 0.12 s at most. Files made to swell, sectors and references in a circle, entities, elements 300 deep: refused.
+## Not tried
 
 **Never tried**: Microsoft Office itself, on any system, WPS Office and Google Sheets; Windows, macOS and `aarch64`; how a screen reader finds its way in what is written; `.xls` with letters of East Asia before Excel 97; OpenDocument sheets by other programs than LibreOffice.
-
-## Why not other libraries
-
-| For | Looked at | Why not |
-| --- | --- | --- |
-| Reading workbooks | calamine 0.40 | Three times slower on the same `.xlsx`; no bound on what a hostile file unpacks to, does not tell hidden rows and columns |
-| Writing `.xlsx` | rust_xlsxwriter 0.107 | Knows more of Excel, such as sparklines and more charts; three times slower with constant memory, and needs temporary files and all sheets until the end |
-| CSV | csv 1.4 | As fast; finds out neither encoding nor delimiter, counts no rows people would count |
-| Encodings | chardetng 1.0, encoding_rs 0.8 | Used |
-| Text of documents | undoc 0.30, office_oxide 0.1, docx-rs 0.4 | Give only finished Markdown, or no foot- and endnotes; nothing of tracked changes or what a comment is about |
-| Word templates | docx-templating 1.0, docx-templater 0.1 | Good at text and rows; no pictures |
-| | docx-handlebars 0.3 | People must type a program (Handlebars) into their file; no bound on what a file unpacks to |
-| | docxtpl-rs 1.3, docxtplrs 0.3 | LGPL; the marks are a programming language (Jinja) |
-| Excel templates | xlsx-handlebars 0.2, doc-template-engine 0.1 | When rows are repeated, conditional formats and validations stay behind |
-| Passwords | aes 0.9, sha2 0.11 | Used |
 
 ## Licence
 
