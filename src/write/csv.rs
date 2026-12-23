@@ -89,8 +89,10 @@ impl<W: Write> Lines<W> {
         if column > 0 {
             self.text.push(self.options.delimiter);
         }
+        let from = self.text.len();
+        let value = value.bare();
         // Writing into a Vec never fails.
-        match value.bare() {
+        match value {
             Value::Empty
             | Value::Picture(_)
             | Value::Formula(..)
@@ -102,7 +104,8 @@ impl<W: Write> Lines<W> {
                 if !number::is_decimal(s) {
                     return Err(Wrong::Number);
                 }
-                self.words(s, false);
+                self.text.extend_from_slice(s.as_bytes());
+                self.point(from);
             }
             Value::Int(n) => {
                 let _ = write!(self.text, "{n}");
@@ -110,6 +113,7 @@ impl<W: Write> Lines<W> {
             Value::Money(amount, currency) => {
                 let decimals = number::decimals(currency).ok_or(Wrong::Currency)?;
                 number::scaled(amount, decimals, &mut self.text);
+                self.point(from);
             }
             Value::Bool(yes) => {
                 let word: &[u8] = if yes { b"true" } else { b"false" };
@@ -130,7 +134,28 @@ impl<W: Write> Lines<W> {
                 let _ = write!(self.text, "{minus}{hours}:{minutes:02}:{:02}", seconds % 60);
             }
         }
+        let words = matches!(value, Value::Text(_) | Value::Link(..));
+        if self.options.quote_all && !words {
+            self.text.insert(from, b'"');
+            self.text.push(b'"');
+        }
         Ok(())
+    }
+
+    /// Writes the point of a number as it was asked for; in quotes, if it is what stands between the columns.
+    fn point(&mut self, from: usize) {
+        let decimal = self.options.decimal;
+        if decimal == b'.' {
+            return;
+        }
+        let number = self.text.get_mut(from..).unwrap_or_default();
+        if let Some(point) = number.iter_mut().find(|b| **b == b'.') {
+            *point = decimal;
+            if decimal == self.options.delimiter && !self.options.quote_all {
+                self.text.insert(from, b'"');
+                self.text.push(b'"');
+            }
+        }
     }
 
     fn clock(&mut self, at: Time) {
@@ -150,15 +175,21 @@ impl<W: Write> Lines<W> {
         let bytes = text.as_bytes();
         let guard = guard
             && matches!(
-                bytes.first(),
-                Some(b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r')
+                text.chars().next(),
+                Some('=' | '+' | '-' | '@' | '\t' | '\r' | '\n' | '＝' | '＋' | '－' | '＠')
             );
         let space = |b: Option<&u8>| b.is_some_and(u8::is_ascii_whitespace);
-        let quote = space(bytes.first())
+        let mut before = 0;
+        let quote = self.options.quote_all
+            || space(bytes.first())
             || space(bytes.last())
-            || bytes
-                .iter()
-                .any(|b| matches!(b, b'"' | b'\n' | b'\r') || *b == self.options.delimiter);
+            || bytes.iter().any(|b| {
+                let apart = matches!(before, b',' | b';' | b'\t');
+                // Where the file is taken apart at something else, no new cell may begin with a formula.
+                let formula = apart && self.options.guard && matches!(b, b'=' | b'+' | b'-' | b'@');
+                before = *b;
+                formula || matches!(b, b'"' | b'\n' | b'\r') || *b == self.options.delimiter
+            });
         if quote {
             self.text.push(b'"');
         }

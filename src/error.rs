@@ -15,8 +15,14 @@ pub enum Limit {
     Rows,
     /// Columns.
     Columns,
-    /// Repeated rows, paragraphs and texts of one filling.
+    /// Repeated rows, paragraphs and texts of one filling; cells filled in because they are made one.
     Repeats,
+    /// Elements of a document inside one another.
+    Depth,
+    /// Bytes of the pictures of a sheet.
+    Pictures,
+    /// How often a password is to be hashed before it opens the file.
+    Turns,
     /// Bytes that are written.
     Output,
 }
@@ -32,6 +38,9 @@ impl Limit {
             Self::Rows => "rows",
             Self::Columns => "columns",
             Self::Repeats => "repeats",
+            Self::Depth => "depth",
+            Self::Pictures => "pictures",
+            Self::Turns => "turns",
             Self::Output => "output",
         }
     }
@@ -54,6 +63,10 @@ pub enum Wrong {
     Covered,
     /// No PNG, JPEG or GIF.
     Picture,
+    /// One of several cells that one formula fills together.
+    Array,
+    /// The name of a column of an Excel table, which the table knows by heart.
+    Header,
     /// More than the 64000 different looks a workbook can have.
     Styles,
 }
@@ -69,6 +82,8 @@ impl Wrong {
             Self::Columns => "columns",
             Self::Covered => "covered",
             Self::Picture => "picture",
+            Self::Array => "array",
+            Self::Header => "header",
             Self::Styles => "styles",
         }
     }
@@ -86,6 +101,8 @@ pub enum Error {
         /// Name of the part.
         part: String,
     },
+    /// The password does not open the file.
+    Password,
     /// More than was allowed.
     TooLarge(Limit),
     /// A text file has bytes that are nothing in its encoding.
@@ -142,6 +159,7 @@ impl Error {
             Self::Io(_) => "io",
             Self::WrongKind(_) => "wrong_kind",
             Self::Damaged { .. } => "damaged",
+            Self::Password => "password",
             Self::TooLarge(_) => "too_large",
             Self::BadText { .. } => "bad_text",
             Self::OpenQuote { .. } => "open_quote",
@@ -172,7 +190,7 @@ impl fmt::Display for Error {
             Self::BadTemplate(problem) => write!(f, ": {problem}"),
             Self::TooLarge(limit) => write!(f, ": {}", limit.code()),
             Self::BadText { line } | Self::OpenQuote { line } => write!(f, ": line {line}"),
-            Self::NoSheet | Self::NoHeader => Ok(()),
+            Self::NoSheet | Self::NoHeader | Self::Password => Ok(()),
             Self::BadValue { row, column, wrong } => {
                 write!(f, ": {} in row {row}, column {column}", wrong.code())
             }

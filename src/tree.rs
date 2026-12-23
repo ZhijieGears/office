@@ -271,6 +271,32 @@ impl Tree {
         id
     }
 
+    /// Puts bytes behind all that is in an element, or before the first of its elements that is one of these; gives their node.
+    pub fn insert(&mut self, id: u32, bytes: &[u8], before: &[&[u8]]) -> u32 {
+        if let What::Element(open, close) = self.what(id)
+            && close.is_empty()
+        {
+            // One without anything in it closed itself.
+            let tag = open.of(&self.bytes).to_vec();
+            let tag = tag.strip_suffix(b"/>").unwrap_or(&tag).to_vec();
+            let name = self.tag(id).name().to_vec();
+            let open = self.add(&[&tag, &b">"[..]].concat());
+            let close = self.add(&[&b"</"[..], &name, b">"].concat());
+            if let Some(node) = self.nodes.get_mut(id as usize) {
+                node.what = What::Element(open, close);
+            }
+        }
+        let span = self.add(bytes);
+        let new = self.node(id, What::Bytes(span), Vec::new());
+        let kids = self.kids(id);
+        let at = kids.iter().position(|k| before.contains(&self.local(*k)));
+        let at = at.unwrap_or(kids.len());
+        if let Some(node) = self.nodes.get_mut(id as usize) {
+            node.kids.insert(at, new);
+        }
+        new
+    }
+
     /// Puts others where one was, below the same element.
     pub fn replace(&mut self, id: u32, by: &[u32]) {
         let up = self.up(id);

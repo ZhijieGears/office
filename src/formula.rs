@@ -26,6 +26,33 @@ pub(crate) struct Area {
 pub(crate) enum Bit {
     Text(String),
     Area(Area),
+    /// Whole columns, `$A:C`, which rows that move leave alone.
+    Columns(Columns),
+}
+
+/// Whole columns, from 1, with the `$` before each and the sheet as it is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Columns {
+    pub sheet: String,
+    pub columns: (u32, u32),
+    pub fixed: [bool; 2],
+}
+
+impl Columns {
+    pub fn written(&self) -> String {
+        let dollar = |fixed: bool| if fixed { "$" } else { "" };
+        let [a, b] = self.fixed;
+        let (first, last) = self.columns;
+        let name = |n: u32| letters((n as usize).saturating_sub(1));
+        format!(
+            "{}{}{}:{}{}",
+            self.sheet,
+            dollar(a),
+            name(first),
+            dollar(b),
+            name(last)
+        )
+    }
 }
 
 /// What a place is to the function it is an argument of, if it stands alone there.
@@ -109,7 +136,7 @@ fn row(bytes: &[u8], from: usize) -> Option<(u32, bool, usize)> {
     (n > 0).then_some((n, fixed, at))
 }
 
-fn cell(bytes: &[u8], from: usize) -> Option<(u32, u32, [bool; 2], usize)> {
+fn column(bytes: &[u8], from: usize) -> Option<(u32, bool, usize)> {
     let fixed = bytes.get(from) == Some(&b'$');
     let mut at = from + usize::from(fixed);
     let mut column = 0;
@@ -120,11 +147,27 @@ fn cell(bytes: &[u8], from: usize) -> Option<(u32, u32, [bool; 2], usize)> {
             return None;
         }
     }
-    if column == 0 {
-        return None;
-    }
+    (column > 0).then_some((column, fixed, at))
+}
+
+fn cell(bytes: &[u8], from: usize) -> Option<(u32, u32, [bool; 2], usize)> {
+    let (column, fixed, at) = column(bytes, from)?;
     let (row, below, at) = row(bytes, at)?;
     Some((column, row, [fixed, below], at))
+}
+
+fn columns(bytes: &[u8], from: usize) -> Option<(Columns, usize)> {
+    let (first, a, at) = column(bytes, from)?;
+    if bytes.get(at) != Some(&b':') {
+        return None;
+    }
+    let (last, b, end) = column(bytes, at + 1)?;
+    let whole = Columns {
+        sheet: String::new(),
+        columns: (first, last),
+        fixed: [a, b],
+    };
+    ends(bytes, end).then_some((whole, end))
 }
 
 fn ends(bytes: &[u8], at: usize) -> bool {
@@ -239,6 +282,7 @@ pub(crate) fn parse(formula: &str, sheet: &dyn Fn(&str) -> Option<usize>) -> Vec
     while let Some(b) = bytes.get(at) {
         let from = at;
         let mut found: Option<(Area, usize)> = None;
+        let mut whole: Option<(Columns, usize)> = None;
         match b {
             b'"' => at = quoted(bytes, at, b'"'),
             b'[' => {
@@ -266,10 +310,11 @@ pub(crate) fn parse(formula: &str, sheet: &dyn Fn(&str) -> Option<usize>) -> Vec
                     let one = !other && !name.contains([':', '[', ']']);
                     let of = sheet(&name.replace("''", "'"));
                     found = far(bytes, from, at, of.filter(|_| one), formula);
-                    if found.is_none()
-                        && let Some((_, end)) = area(bytes, at)
-                    {
-                        at = end;
+                    if found.is_none() {
+                        whole = far_columns(bytes, from, at, of.filter(|_| one), formula);
+                        if let Some((_, end)) = area(bytes, at) {
+                            at = end;
+                        }
                     }
                 }
             }
@@ -286,13 +331,16 @@ pub(crate) fn parse(formula: &str, sheet: &dyn Fn(&str) -> Option<usize>) -> Vec
                     let of = sheet(part(from, at));
                     at += 1;
                     found = far(bytes, from, at, of.filter(|_| one), formula);
-                    if found.is_none()
-                        && let Some((_, end)) = area(bytes, at)
-                    {
-                        at = end;
+                    if found.is_none() {
+                        whole = far_columns(bytes, from, at, of.filter(|_| one), formula);
+                        if let Some((_, end)) = area(bytes, at) {
+                            at = end;
+                        }
                     }
                 } else if !other && let Some(own) = area(bytes, from) {
                     found = Some(own);
+                } else if !other && let Some(own) = columns(bytes, from) {
+                    whole = Some(own);
                 } else {
                     before = part(from, at);
                 }
@@ -315,6 +363,14 @@ pub(crate) fn parse(formula: &str, sheet: &dyn Fn(&str) -> Option<usize>) -> Vec
         other = false;
         if !bytes.get(from).is_some_and(|b| word(*b)) {
             before = "";
+        }
+        if let Some((columns, end)) = whole {
+            if !text.is_empty() {
+                bits.push(Bit::Text(std::mem::take(&mut text)));
+            }
+            bits.push(Bit::Columns(columns));
+            at = end;
+            continue;
         }
         match found {
             Some((mut area, end)) => {
@@ -358,11 +414,40 @@ fn far(
     Some((area, end))
 }
 
+fn far_columns(
+    bytes: &[u8],
+    from: usize,
+    at: usize,
+    of: Option<usize>,
+    formula: &str,
+) -> Option<(Columns, usize)> {
+    of?;
+    let (mut whole, end) = columns(bytes, at)?;
+    whole.sheet = formula.get(from..at)?.to_owned();
+    Some((whole, end))
+}
+
 /// The formula of a cell that shares it with one above or left of it.
 pub(crate) fn shared(bits: &[Bit], down: i64, right: i64) -> Vec<Bit> {
     bits.iter()
         .map(|bit| match bit {
             Bit::Text(_) => bit.clone(),
+            Bit::Columns(whole) => {
+                let mut whole = whole.clone();
+                let (first, last) = whole.columns;
+                let moved = |n: u32, fixed: bool| {
+                    let to = i64::from(n) + if fixed { 0 } else { right };
+                    u32::try_from(to).unwrap_or(0)
+                };
+                let [a, b] = whole.fixed;
+                whole.columns = (moved(first, a), moved(last, b));
+                let (first, last) = whole.columns;
+                if (1..=COLUMNS).contains(&first) && (1..=COLUMNS).contains(&last) {
+                    Bit::Columns(whole)
+                } else {
+                    Bit::Text(format!("{}#REF!", whole.sheet))
+                }
+            }
             Bit::Area(area) => {
                 let mut moved = area.clone();
                 if moved.shift(down, right) {
@@ -385,6 +470,11 @@ pub(crate) fn settle(bits: Vec<Bit>, moves: &dyn Fn(&Area) -> bool) -> Vec<Bit> 
                 continue;
             }
             Bit::Area(area) => area.written(),
+            Bit::Columns(whole) => {
+                let mut bytes = Vec::new();
+                escape(&whole.written(), &mut bytes);
+                String::from_utf8(bytes).unwrap_or_default()
+            }
             Bit::Text(text) => {
                 let mut bytes = Vec::new();
                 escape(&text, &mut bytes);
@@ -415,6 +505,7 @@ mod tests {
             .iter()
             .map(|b| match b {
                 Bit::Text(s) => s.clone(),
+                Bit::Columns(c) => format!("<{}>", c.written()),
                 Bit::Area(a) => {
                     let of = a.of.map_or(String::new(), |n| format!("{n}:"));
                     let sums = match a.sums {
@@ -447,7 +538,10 @@ mod tests {
                 "Table1[[#Totals],[A1]]+LOG10(2)",
             ),
             ("\"A1 \"\"B2\"&A1", "\"A1 \"\"B2\"&<A1>"),
-            ("A:A+XFE1+A1048577+R1C1+A1.b", "A:A+XFE1+A1048577+R1C1+A1.b"),
+            (
+                "A:$C+Data!$B:B+XFE1+A1048577+R1C1+A1.b",
+                "<A:$C>+<Data!$B:B>+XFE1+A1048577+R1C1+A1.b",
+            ),
             ("金额A1+单价!B1", "金额A1+单价!B1"),
         ] {
             assert_eq!(say(formula), is, "{formula}");
@@ -461,6 +555,11 @@ mod tests {
         assert_eq!(
             settle(bits, &|_| false),
             [Bit::Text("B3+$B$2+D$3+$D6".into())]
+        );
+        let bits = shared(&parse("B:$B&data!A:A", &sheets), 5, 1);
+        assert_eq!(
+            settle(bits, &|_| false),
+            [Bit::Text("C:$B&amp;data!B:B".into())]
         );
         let bits = shared(&parse("A1&\"<\"", &sheets), 0, -1);
         assert_eq!(

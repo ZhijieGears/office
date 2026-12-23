@@ -222,6 +222,8 @@ impl Fields {
 pub(crate) struct Mark {
     pub act: Act,
     pub path: Vec<String>,
+    /// The text a field has to have, for what stands there only then.
+    pub is: Option<String>,
     shown: String,
     place: Place,
     /// The section it is in.
@@ -253,6 +255,7 @@ impl Marks {
         self.all.push(Mark {
             act: said.act,
             path: said.path,
+            is: said.is,
             shown: shown.to_owned(),
             place,
             up: None,
@@ -367,6 +370,8 @@ impl Marks {
             let mut path = mark.path.as_slice();
             let sort = match mark.act {
                 Act::End => continue,
+                // To be held against a text, it has to be one.
+                Act::If | Act::Unless if mark.is.is_some() => Sort::Text,
                 Act::If | Act::Unless => Sort::Flag,
                 Act::Each => Sort::List,
                 Act::Picture(_) => Sort::Picture,
@@ -476,6 +481,9 @@ impl Marks {
         let fits = match (mark.act, field) {
             (Act::Each, Field::List(inner)) => return Ok(Some(inner)),
             (Act::Text, Field::Text | Field::Value) | (Act::Picture(_), Field::Picture) => true,
+            (Act::If | Act::Unless, Field::List(_) | Field::Record(_) | Field::Picture) => {
+                mark.is.is_none()
+            }
             (Act::If | Act::Unless | Act::End, _) => true,
             (Act::Each | Act::Text | Act::Picture(_), _) => false,
         };

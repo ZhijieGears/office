@@ -269,3 +269,44 @@ fn cells_beyond_the_header_are_there() {
     let row = table.next().unwrap().unwrap();
     assert_eq!((row.len(), row.get(2)), (2, office::Cell::Empty));
 }
+
+#[test]
+fn a_file_is_written_as_a_country_reads_it() {
+    let write = |options: &CsvOptions| {
+        let mut w = Writer::csv(Vec::new(), options).unwrap();
+        w.sheet(
+            "S",
+            vec![office::Column::new("a"), office::Column::new("b")],
+        )
+        .unwrap();
+        w.row([
+            office::Value::Money(-123_450, "EUR"),
+            office::Value::Number("0.5"),
+        ])
+        .unwrap();
+        w.row([office::Value::Int(7), office::Value::Text("x,=1")])
+            .unwrap();
+        w.row(["＝1", "\n=2"]).unwrap();
+        String::from_utf8(w.finish().unwrap()).unwrap()
+    };
+    let german = CsvOptions {
+        delimiter: b';',
+        decimal: b',',
+        mark: false,
+        ..CsvOptions::default()
+    };
+    assert_eq!(
+        write(&german),
+        "a;b\r\n-1234,50;0,5\r\n7;\"x,=1\"\r\n'＝1;\"'\n=2\"\r\n"
+    );
+    let odd = CsvOptions {
+        delimiter: b',',
+        ..german.clone()
+    };
+    assert!(write(&odd).contains("\"-1234,50\",\"0,5\"\r\n"));
+    let all = CsvOptions {
+        quote_all: true,
+        ..german
+    };
+    assert!(write(&all).starts_with("\"a\";\"b\"\r\n\"-1234,50\";\"0,5\"\r\n\"7\";\"x,=1\"\r\n"));
+}

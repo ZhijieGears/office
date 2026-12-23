@@ -54,18 +54,19 @@ pub(crate) fn builtin(id: u32) -> (&'static str, Shows) {
 /// What a format somebody wrote shows, by its first section.
 pub(crate) fn shows(format: &str) -> Shows {
     let (mut day, mut time, mut month) = (false, false, false);
-    let mut chars = format.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut chars = format.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
         match c {
             ';' => break,
             '"' => {
-                chars.by_ref().find(|c| *c == '"');
+                chars.by_ref().find(|(_, c)| *c == '"');
             }
             '\\' | '_' | '*' => {
                 chars.next();
             }
             '[' => {
-                let inside: String = chars.by_ref().take_while(|c| *c != ']').collect();
+                let inside = chars.by_ref().map(|(_, c)| c);
+                let inside: String = inside.take_while(|c| *c != ']').collect();
                 let unit = inside.to_ascii_lowercase();
                 if !unit.is_empty()
                     && (unit.bytes().all(|b| b == b'h')
@@ -81,12 +82,12 @@ pub(crate) fn shows(format: &str) -> Shows {
             // General, and the exponent of 0.00E+00; a lone e is the year in Japan and China.
             'G' | 'g'
                 if format
-                    .get(..7)
+                    .get(at..at + 7)
                     .is_some_and(|f| f.eq_ignore_ascii_case("general")) =>
             {
                 return Shows::Number;
             }
-            'E' | 'e' if matches!(chars.peek(), Some('+' | '-')) => return Shows::Number,
+            'E' | 'e' if matches!(chars.peek(), Some((_, '+' | '-'))) => return Shows::Number,
             'e' => day = true,
             '0' | '#' | '?' if !(day || time || month) => return Shows::Number,
             _ => {}
@@ -190,6 +191,7 @@ mod tests {
             ("[h]:mm:ss", Shows::Lasting),
             ("[mm]:ss", Shows::Lasting),
             ("\\d0", Shows::Number),
+            ("[DBNum1][$-804]General", Shows::Number),
         ] {
             assert_eq!(shows(format), is, "{format}");
         }

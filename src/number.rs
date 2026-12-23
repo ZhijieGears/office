@@ -95,7 +95,7 @@ fn shorten(text: &str, out: &mut String) {
     }
 }
 
-fn from_float(value: f64, out: &mut String) {
+pub(crate) fn from_float(value: f64, out: &mut String) {
     // d.dddddddddddddde±x, rounded where the 16th digit would be.
     let mut text = String::with_capacity(24);
     let _ = write!(text, "{value:.*e}", DIGITS - 1); // Writing into a String never fails.

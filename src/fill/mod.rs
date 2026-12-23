@@ -20,17 +20,18 @@ pub use data::{Data, List, Record};
 pub use mark::Words;
 pub use marks::{Asked, Fault, Field, Fields, Part, Place, Problem, Sort};
 
+use crate::book::{self, Styles};
 use crate::error::{Error, Limit};
 use crate::kind::{Kind, kind};
 use crate::package::{self, Relation, TYPES, relations_of};
 use crate::picture::{Look, Size, blip};
 use crate::scan::Scan;
-use crate::tree::{Tree, What};
+use crate::tree::Tree;
 use crate::zip::{self, Directory, Packed, Stream, key};
 use data::{Found, Scope};
 use mark::Act;
 use marks::Marks;
-use sheet::{Book, Follows, Raw, Styles};
+use sheet::{Book, Follows, Raw};
 use word::{Bad, Page};
 
 /// Bytes gathered before they are packed.
@@ -135,29 +136,14 @@ impl Template {
     /// Reads a `.docx`, `.dotx`, `.xlsx` or `.xltx`. What is wrong with its marks is no error: see [`Template::problems`].
     pub fn open(file: &[u8], options: &TemplateOptions) -> Result<Self, Error> {
         let kind = kind(Cursor::new(file))?;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "only four kinds are templates"
+        )]
         let word = match kind {
             Kind::Docx | Kind::Dotx => true,
             Kind::Xlsx | Kind::Xltx => false,
-            other @ (Kind::Docm
-            | Kind::Dotm
-            | Kind::Xlsm
-            | Kind::Xltm
-            | Kind::Xlsb
-            | Kind::Pptx
-            | Kind::Pptm
-            | Kind::Potx
-            | Kind::Potm
-            | Kind::Ppsx
-            | Kind::Ppsm
-            | Kind::Doc
-            | Kind::Xls
-            | Kind::Ppt
-            | Kind::Odt
-            | Kind::Ods
-            | Kind::Odp
-            | Kind::Locked
-            | Kind::Zip
-            | Kind::Other) => return Err(Error::WrongKind(other)),
+            other => return Err(Error::WrongKind(other)),
         };
         let mut cursor = Cursor::new(file);
         let directory = Directory::read(&mut cursor, 10_000)?;
@@ -373,7 +359,7 @@ impl Template {
                 continue;
             }
             let links: Vec<String> = links.iter().map(|l| l.written(self.folder())).collect();
-            let bytes = add(before, &links, || {
+            let bytes = package::add(before, &links, || {
                 format!(
                     "{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>"
                 )
@@ -389,7 +375,7 @@ impl Template {
                 types.push(line);
             }
         }
-        zip.part(TYPES, &add(Some(&self.types), &types, String::new))?;
+        zip.part(TYPES, &package::add(Some(&self.types), &types, String::new))?;
         zip.finish()
     }
 
@@ -527,7 +513,7 @@ impl Template {
             }
             None => HashMap::new(),
         };
-        let (names, from_1904) = sheet::names(&workbook);
+        let (names, from_1904) = book::names(&workbook);
         self.book = Book::new(from_1904);
         let mut drafts = Vec::new();
         let mut follows: Vec<(String, Follows, Option<usize>)> = Vec::new();
@@ -623,7 +609,7 @@ impl Template {
         if styles.changed() {
             files.put(&part, &styles.tree.written())?;
         }
-        sheet::reckon(&mut workbook);
+        book::reckon(&mut workbook);
         let chain = of("calcChain");
         if let Some(chain) = &chain {
             let name = relations_of(main);
@@ -699,7 +685,7 @@ impl Files<'_> {
     }
 }
 
-fn tree_of(bytes: Vec<u8>, part: &str) -> Result<Tree, Error> {
+pub(crate) fn tree_of(bytes: Vec<u8>, part: &str) -> Result<Tree, Error> {
     Tree::parse(bytes).ok_or_else(|| Error::damaged(part))
 }
 
@@ -712,47 +698,6 @@ fn plain_kind(types: Vec<u8>) -> Vec<u8> {
     )
     .replace("spreadsheetml.template.main", "spreadsheetml.sheet.main")
     .into_bytes()
-}
-
-/// Puts lines before the end of a part that lists things.
-fn add(before: Option<&[u8]>, lines: &[String], empty: impl Fn() -> String) -> Vec<u8> {
-    let before = before.map_or_else(|| empty().into_bytes(), <[u8]>::to_vec);
-    if lines.is_empty() {
-        return before;
-    }
-    let Some(tree) = Tree::parse(before.clone()) else {
-        return before;
-    };
-    let root = tree.root();
-    let name = tree.tag(root).name().to_vec();
-    let prefix = name
-        .get(..name.len() - tree.local(root).len())
-        .unwrap_or_default();
-    let prefix = String::from_utf8_lossy(prefix).into_owned();
-    let mut out = Vec::with_capacity(before.len() + 200 * lines.len());
-    let open = match tree.what(root) {
-        What::Element(open, _) => open.of(&tree.bytes),
-        What::Text(_) | What::Bytes(_) | What::Slot(_) | What::Section(_) | What::Gone => b"",
-    };
-    out.extend_from_slice(HEAD.as_bytes());
-    // One without anything in it closes itself.
-    let open = open
-        .strip_suffix(b"/>")
-        .unwrap_or_else(|| open.strip_suffix(b">").unwrap_or(open));
-    out.extend_from_slice(open);
-    out.push(b'>');
-    for kid in tree.kids(root) {
-        tree.write(*kid, &mut out);
-    }
-    for line in lines {
-        out.push(b'<');
-        out.extend_from_slice(prefix.as_bytes());
-        out.extend_from_slice(line.strip_prefix('<').unwrap_or(line).as_bytes());
-    }
-    out.extend_from_slice(b"</");
-    out.extend_from_slice(&name);
-    out.push(b'>');
-    out
 }
 
 /// What a filled part says of another.
@@ -826,10 +771,13 @@ impl<'d> Render<'d> {
         scope: &Scope<'_, 'd>,
     ) -> Result<(usize, Option<&'d List<'d>>), Error> {
         let found = self.find(mark, scope);
-        let there = match found {
-            Found::Nothing => false,
-            Found::Data(data) => data.is_there(),
-            Found::Value(value) => Data::Value("".into(), *value).is_there(),
+        let there = match (self.marks.get(mark).and_then(|m| m.is.as_deref()), found) {
+            (Some(is), Found::Data(Data::Text(text) | Data::Value(text, _))) => text.trim() == is,
+            (Some(is), Found::Nothing | Found::Data(Data::None)) => is.is_empty(),
+            (Some(_), _) => return Err(self.bad(mark)),
+            (None, Found::Nothing) => false,
+            (None, Found::Data(data)) => data.is_there(),
+            (None, Found::Value(value)) => Data::Value("".into(), *value).is_there(),
         };
         match (self.marks.act(mark), found) {
             (Some(Act::Each), Found::Data(Data::List(list))) => Ok((list.len(), Some(list))),

@@ -443,8 +443,12 @@ pub struct CsvOptions {
     pub encoding: String,
     /// Whether UTF-8 has that mark.
     pub mark: bool,
-    /// Puts `'` in front of a text that begins with `=`, `+`, `-`, `@`, a tab or a carriage return, which spreadsheets would reckon as a formula.
+    /// Puts `'` in front of a text that begins with `=`, `+`, `-`, `@`, their full-width forms, a tab or a line end, which spreadsheets would reckon as a formula.
     pub guard: bool,
+    /// What stands before the decimals of numbers and amounts: Excel reads a file as its own country writes, `,` in most of Europe, and then `;` between the columns.
+    pub decimal: u8,
+    /// Puts quotes around every cell, for programs that want them.
+    pub quote_all: bool,
 }
 
 impl Default for CsvOptions {
@@ -454,6 +458,8 @@ impl Default for CsvOptions {
             encoding: "utf-8".to_owned(),
             mark: true,
             guard: true,
+            decimal: b'.',
+            quote_all: false,
         }
     }
 }

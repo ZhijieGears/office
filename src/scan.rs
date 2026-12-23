@@ -172,6 +172,19 @@ impl<R: Read + Seek> Scan<R> {
         true
     }
 
+    /// The next so many bytes, for parts that are not XML. None at the end of the part.
+    #[cfg(feature = "formats")]
+    pub fn take(&mut self, bytes: usize) -> Result<Option<&[u8]>, Error> {
+        while self.rest().len() < bytes {
+            if !self.more()? {
+                return Ok(None);
+            }
+        }
+        self.found = (self.at, self.at + bytes);
+        self.at += bytes;
+        Ok(Some(self.bytes()))
+    }
+
     /// Goes on behind so many bytes of `rest`.
     pub fn pass(&mut self, bytes: usize) {
         self.at = (self.at + bytes).min(self.end);
@@ -185,6 +198,32 @@ impl<R: Read + Seek> Scan<R> {
 
     pub fn tag(&self) -> Tag<'_> {
         Tag(self.bytes())
+    }
+
+    /// Goes on, without looking at anything between, to right in front of the next tag of this name; false where there is none.
+    pub fn behind(&mut self, name: &[u8]) -> Result<bool, Error> {
+        loop {
+            let rest = self.rest();
+            for at in memchr::memmem::find_iter(rest, name) {
+                let before = rest.get(..at).unwrap_or_default();
+                let Some(open) = memchr::memrchr(b'<', before) else {
+                    continue;
+                };
+                // Only a prefix may stand between; else it is part of a text.
+                let prefix = before.get(open + 1..).unwrap_or_default();
+                let letters = prefix.strip_suffix(b":").unwrap_or(prefix);
+                if letters.iter().all(u8::is_ascii_alphanumeric)
+                    && (prefix.is_empty() || prefix.len() > letters.len())
+                {
+                    self.at += open;
+                    return Ok(true);
+                }
+            }
+            self.at = self.end.saturating_sub(64).max(self.at);
+            if !self.more()? {
+                return Ok(false);
+            }
+        }
     }
 
     /// Passes over everything in the element whose tag was just read.

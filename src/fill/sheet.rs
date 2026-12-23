@@ -7,15 +7,14 @@ use super::marks::{Fault, Marks, Place};
 use super::rows::{self, Block, Laid};
 use super::word::DRAWING;
 use super::{FULL, Render, blip};
-use crate::date::{self, Shows};
+use crate::book::{Styles, Typed, typed};
 use crate::error::{Error, Limit, Wrong};
 use crate::formula::{self, Area, Bit, Sums};
-use crate::number;
 use crate::picture::Size;
 use crate::read::letters as column_of;
 use crate::tree::{Piece as Token, Span, Tree, Walk, What, quoted, tag};
-use crate::write::{ROWS, TEXT, Value, characters, letters};
-use crate::xml::{self, digits};
+use crate::write::{ROWS, TEXT, characters, letters};
+use crate::xml::digits;
 use crate::zip;
 
 /// One step of writing rows.
@@ -1084,91 +1083,6 @@ impl Sheet {
     }
 }
 
-/// The looks of cells, and those that are added for days in cells that do not say how they show them.
-pub(crate) struct Styles {
-    pub tree: Tree,
-    cells: u32,
-    looks: Vec<u32>,
-    own: HashMap<u32, Shows>,
-    added: HashMap<u32, u32>,
-}
-
-impl Styles {
-    pub fn new(bytes: Vec<u8>) -> Option<Self> {
-        let tree = Tree::parse(bytes)?;
-        let root = tree.root();
-        let own = tree
-            .child(root, b"numFmts")
-            .map(|all| {
-                tree.elements(all)
-                    .filter_map(|f| {
-                        let t = tree.tag(f);
-                        Some((t.number(b"numFmtId")?, date::shows(&t.text(b"formatCode")?)))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let cells = tree.child(root, b"cellXfs")?;
-        let looks = tree.elements(cells).collect();
-        Some(Self {
-            tree,
-            cells,
-            looks,
-            own,
-            added: HashMap::new(),
-        })
-    }
-
-    fn format(&self, style: u32) -> u32 {
-        let look = self.looks.get(style as usize);
-        look.and_then(|l| self.tree.tag(*l).number(b"numFmtId"))
-            .unwrap_or(0)
-    }
-
-    /// The first of four looks like this one, that show a day, a day with a time, a time, and hours; none where it shows days itself.
-    fn dated(&mut self, style: u32) -> Option<u32> {
-        let format = self.format(style);
-        let shows = self
-            .own
-            .get(&format)
-            .copied()
-            .unwrap_or_else(|| date::builtin(format).1);
-        if shows != Shows::Number {
-            return None;
-        }
-        if let Some(first) = self.added.get(&style) {
-            return Some(*first);
-        }
-        let look = *self.looks.get(style as usize)?;
-        let first = self.tree.elements(self.cells).count() as u32;
-        for format in ["14", "22", "21", "46"] {
-            let What::Element(open, close) = self.tree.what(look) else {
-                return None;
-            };
-            let kids = self.tree.kids(look).to_vec();
-            let new = self
-                .tree
-                .node(self.cells, What::Element(open, close), Vec::new());
-            // The same kids stand below both.
-            if let Some(node) = self.tree.nodes.get_mut(new as usize) {
-                node.kids = kids;
-            }
-            self.tree.set(new, "numFmtId", format);
-            self.tree.set(new, "applyNumberFormat", "1");
-            if let Some(cells) = self.tree.nodes.get_mut(self.cells as usize) {
-                cells.kids.push(new);
-            }
-        }
-        self.tree.set(self.cells, "count", &(first + 4).to_string());
-        self.added.insert(style, first);
-        Some(first)
-    }
-
-    pub fn changed(&self) -> bool {
-        !self.added.is_empty()
-    }
-}
-
 impl Book {
     pub fn new(from_1904: bool) -> Self {
         Self {
@@ -1283,6 +1197,7 @@ impl<'b> Moved<'b> {
         for bit in bits {
             match bit {
                 Bit::Text(text) => out.push_str(text),
+                Bit::Columns(whole) => out.push_str(&whole.written()),
                 Bit::Area(area) if self.apart(area, sheet, path, out) => {}
                 Bit::Area(area) => match self.place(area, sheet, path, adds) {
                     Some(area) => area.write(out),
@@ -1999,87 +1914,6 @@ impl<'d> Render<'d> {
     }
 }
 
-/// What a value is in a cell.
-#[derive(Clone, Copy)]
-enum Typed {
-    Nothing,
-    Number,
-    Bool,
-    /// Which of the four looks shows it.
-    Dated(u32),
-    Bad(Wrong),
-}
-
-/// Writes a value as a workbook keeps it; None where that is a text.
-fn typed(value: &Value<'_>, from_1904: bool, out: &mut Vec<u8>) -> Option<Typed> {
-    let day = |d| {
-        date::number(d)
-            .map(|n| if from_1904 { n - 1462 } else { n })
-            .filter(|n| *n >= 0)
-    };
-    let part = |millis: i64| millis as f64 / 86_400_000.0;
-    // Writing into a Vec never fails.
-    let _ = match &value.bare() {
-        Value::Picture(_) => return Some(Typed::Bad(Wrong::Picture)),
-        Value::Empty
-        | Value::Formula(..)
-        | Value::Styled(..)
-        | Value::Noted(..)
-        | Value::Over(..) => return Some(Typed::Nothing),
-        Value::Text(s) | Value::Link(s, _) => {
-            out.extend_from_slice(s.as_bytes());
-            return None;
-        }
-        Value::Number(s) => {
-            if !number::is_decimal(s) {
-                return Some(Typed::Bad(Wrong::Number));
-            }
-            out.extend_from_slice(s.as_bytes());
-            return (number::weight(s) <= 15).then_some(Typed::Number);
-        }
-        Value::Int(n) => {
-            let text = n.to_string();
-            out.extend_from_slice(text.as_bytes());
-            return (number::weight(&text) <= 15).then_some(Typed::Number);
-        }
-        Value::Money(amount, currency) => {
-            let Some(decimals) = number::decimals(currency) else {
-                return Some(Typed::Bad(Wrong::Currency));
-            };
-            number::scaled(*amount, decimals, out);
-            let long = std::str::from_utf8(out).map_or(0, number::weight);
-            return (long <= 15).then_some(Typed::Number);
-        }
-        Value::Bool(yes) => {
-            out.push(if *yes { b'1' } else { b'0' });
-            return Some(Typed::Bool);
-        }
-        Value::Date(d) => match day(*d) {
-            Some(n) => {
-                let _ = write!(out, "{n}");
-                return Some(Typed::Dated(0));
-            }
-            None => write!(out, "{d}"),
-        },
-        Value::DateTime(at) => match day(at.date()) {
-            Some(n) => {
-                let _ = write!(out, "{}", n as f64 + part(date::millis(at.time())));
-                return Some(Typed::Dated(1));
-            }
-            None => write!(out, "{at}"),
-        },
-        Value::Time(at) => {
-            let _ = write!(out, "{}", part(date::millis(*at)));
-            return Some(Typed::Dated(2));
-        }
-        Value::Duration(long) => {
-            let _ = write!(out, "{}", part(long.as_millis() as i64));
-            return Some(Typed::Dated(3));
-        }
-    };
-    None
-}
-
 fn tag_name(bytes: &[u8], prefix: &str) -> String {
     let mut walk = Walk::default();
     while let Some(piece) = walk.next(bytes) {
@@ -2133,55 +1967,4 @@ pub(crate) fn draw(before: Option<Vec<u8>>, anchors: &[Anchor]) -> Vec<u8> {
     }
     out.extend_from_slice(&close);
     out
-}
-
-/// Says in a workbook that its formulas are to be reckoned when it is opened.
-pub(crate) fn reckon(tree: &mut Tree) {
-    let root = tree.root();
-    if let Some(id) = tree.child(root, b"calcPr") {
-        tree.set(id, "fullCalcOnLoad", "1");
-        return;
-    }
-    let name = tree.tag(root).name().to_vec();
-    let prefix = name.strip_suffix(b"workbook").unwrap_or_default().to_vec();
-    let span = tree.add(&[b"<", prefix.as_slice(), b"calcPr fullCalcOnLoad=\"1\"/>"].concat());
-    let new = tree.node(root, What::Bytes(span), Vec::new());
-    let mut kids = tree.kids(root).to_vec();
-    let before = |k: &u32| {
-        matches!(
-            tree.local(*k),
-            b"oleSize"
-                | b"customWorkbookViews"
-                | b"pivotCaches"
-                | b"smartTagPr"
-                | b"smartTagTypes"
-                | b"webPublishing"
-                | b"fileRecoveryPr"
-                | b"webPublishObjects"
-                | b"extLst"
-        )
-    };
-    let at = kids.iter().position(before).unwrap_or(kids.len());
-    kids.insert(at, new);
-    tree.set_kids(root, kids);
-}
-
-/// The sheets of a workbook with the number of their relation, and whether it counts from 1904.
-pub(crate) fn names(tree: &Tree) -> (Vec<(String, String)>, bool) {
-    let root = tree.root();
-    let sheets = tree.child(root, b"sheets").map_or_else(Vec::new, |all| {
-        tree.elements(all)
-            .filter_map(|s| {
-                let t = tree.tag(s);
-                let id = t.attributes().find(|(n, _)| n.ends_with(b":id"))?.1;
-                let mut text = String::new();
-                xml::unescape(id, &mut text).then_some((t.text(b"name")?, text))
-            })
-            .collect()
-    });
-    let props = tree.child(root, b"workbookPr");
-    (
-        sheets,
-        props.is_some_and(|p| tree.tag(p).yes(b"date1904", false)),
-    )
 }

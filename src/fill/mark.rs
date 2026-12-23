@@ -43,6 +43,8 @@ impl Act {
 pub(crate) struct Said {
     pub act: Act,
     pub path: Vec<String>,
+    /// The text that was asked for: `{{?status=paid}}`.
+    pub is: Option<String>,
 }
 
 /// A mark in a text; `said` is none where it is unfinished or no mark.
@@ -104,9 +106,16 @@ fn parse(text: &str, words: &Words) -> Option<Said> {
         (["/", "／"], Act::End),
     ] {
         if let Some(name) = signs.iter().find_map(|s| text.strip_prefix(s)) {
+            // The end may say it again or not.
+            let asks = matches!(act, Act::If | Act::Unless | Act::End);
+            let (name, is) = match name.split_once(['=', '＝']) {
+                Some((name, is)) if asks => (name, Some(is.trim().to_owned())),
+                _ => (name, None),
+            };
             return Some(Said {
                 act,
                 path: path(name)?,
+                is,
             });
         }
     }
@@ -119,11 +128,13 @@ fn parse(text: &str, words: &Words) -> Option<Said> {
         return Some(Said {
             act: Act::Picture(size),
             path: path(name)?,
+            is: None,
         });
     }
     Some(Said {
         act: Act::Text,
         path: path(text)?,
+        is: None,
     })
 }
 
@@ -199,7 +210,8 @@ mod tests {
             .into_iter()
             .map(|s| {
                 let is = s.said.map_or("none".to_owned(), |s| {
-                    format!("{:?} {}", s.act, s.path.join("|"))
+                    let is = s.is.map_or(String::new(), |i| format!(" is {i}"));
+                    format!("{:?} {}{is}", s.act, s.path.join("|"))
                 });
                 format!("{} = {is}", text.get(s.at).unwrap())
             })
@@ -221,6 +233,14 @@ mod tests {
                     "{{？b}} = If b",
                     "{{^c}} = Unless c",
                     "{{／a}} = End a",
+                ],
+            ),
+            (
+                "{{?a.b = not paid }}{{/a.b=not paid}}{{^c＝}}",
+                &[
+                    "{{?a.b = not paid }} = If a|b is not paid",
+                    "{{/a.b=not paid}} = End a|b is not paid",
+                    "{{^c＝}} = Unless c is ",
                 ],
             ),
             ("{{{b}}}", &["{{b}} = Text b"]),

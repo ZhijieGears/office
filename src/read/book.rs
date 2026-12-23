@@ -1,103 +1,71 @@
 //! Excel workbooks, one sheet at a time.
 
+use std::collections::HashMap;
 use std::io::{Read, Seek};
 
-use super::{Line, Merged, Pick, ReadOptions, Sheet, Slot, Texts};
-use crate::date::{self, Shows, When};
+use super::shared::slot_of;
+use super::{Common, Line, Merged, Pick, ReadOptions, Sheet, Slot};
+use crate::date::{self, Shows};
 use crate::error::{Error, Limit};
-use crate::kind::{self, Kind};
+use crate::formula::{self, Bit};
+use crate::kind::Kind;
 use crate::number;
-use crate::package;
+use crate::package::{self, Relation};
 use crate::scan::{Scan, Token};
 use crate::xml::{self, digits};
-use crate::zip::{Directory, Stream};
-
-/// What all sheets of a workbook share.
-#[derive(Debug, Default)]
-pub(crate) struct Shared {
-    pub(super) texts: Texts,
-    /// By the number a cell gives: its format.
-    styles: Vec<Style>,
-    formats: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Style {
-    shows: Shows,
-    /// The number of a built-in format, or the place in `formats` behind [`OWN`].
-    format: u32,
-}
-
-const OWN: u32 = 1 << 31;
-
-impl Shared {
-    fn shows(&self, style: u32) -> Shows {
-        self.styles
-            .get(style as usize)
-            .map_or(Shows::Number, |s| s.shows)
-    }
-
-    pub(super) fn format(&self, style: u32) -> &str {
-        match self.styles.get(style as usize) {
-            Some(s) if s.format >= OWN => self
-                .formats
-                .get((s.format - OWN) as usize)
-                .map_or("", String::as_str),
-            Some(s) => date::builtin(s.format).0,
-            None => "",
-        }
-    }
-}
+use crate::zip::Directory;
 
 #[derive(Debug)]
 pub(crate) struct Book<R> {
     pub(super) scan: Scan<R>,
-    directory: Directory,
-    pub(super) sheets: Vec<Sheet>,
+    pub(super) directory: Directory,
+    relations: Vec<Relation>,
+    pub(super) common: Common,
     parts: Vec<String>,
-    pub(super) current: usize,
-    pub(super) shared: Shared,
-    pub(super) merged: Vec<Merged>,
-    from_1904: bool,
     /// Number of the row read last.
     row: u32,
     value: String,
     most_columns: usize,
     most_merged: usize,
+    /// Whether formulas are asked for, and those that others share, by their number.
+    formulas: bool,
+    masters: HashMap<u32, (u32, usize, Vec<Bit>)>,
+    /// Whether merged cells are to be known before the rows.
+    ahead: bool,
 }
 
 impl<R: Read + Seek> Book<R> {
-    pub fn open(mut file: R, options: &ReadOptions) -> Result<Self, Error> {
+    pub fn open(
+        mut scan: Scan<R>,
+        directory: Directory,
+        kind: Kind,
+        options: &ReadOptions,
+    ) -> Result<Self, Error> {
         let limits = &options.limits;
-        let directory = Directory::read(&mut file, kind::PARTS)?;
-        let mut scan = Scan::new(Stream::new(file, limits.unpacked), limits.cell);
-        let kind = kind::of_archive(&mut scan, &directory)?;
-        if !matches!(kind, Kind::Xlsx | Kind::Xlsm | Kind::Xltx | Kind::Xltm) {
-            return Err(Error::WrongKind(kind));
-        }
         let main = package::main_part(&mut scan, &directory)?.ok_or_else(|| Error::damaged(""))?;
         let relations = package::relations(&mut scan, &directory, &main)?;
         let mut book = Self {
             scan,
             directory,
-            sheets: Vec::new(),
+            relations: Vec::new(),
+            common: Common::default(),
             parts: Vec::new(),
-            current: 0,
-            shared: Shared::default(),
-            merged: Vec::new(),
-            from_1904: false,
             row: 0,
             value: String::new(),
             most_columns: limits.columns,
             most_merged: usize::try_from(limits.rows).unwrap_or(usize::MAX),
+            formulas: options.formulas,
+            masters: HashMap::new(),
+            ahead: options.repeat_merged,
         };
+        book.common.kind = kind;
         for (name, id, hidden) in book.names(&main)? {
             // A sheet that is a chart has another kind of relation.
             let part = relations
                 .iter()
                 .find(|r| r.id == id && r.kind == "worksheet" && !r.outside);
             if let Some(part) = part {
-                book.sheets.push(Sheet { name, hidden });
+                book.common.sheets.push(Sheet { name, hidden });
                 book.parts.push(part.target.clone());
             }
         }
@@ -108,6 +76,7 @@ impl<R: Read + Seek> Book<R> {
         if let Some(part) = of("sharedStrings") {
             book.texts(&part.target, limits.texts)?;
         }
+        book.relations = relations;
         book.go(&options.sheet)?;
         Ok(book)
     }
@@ -122,7 +91,7 @@ impl<R: Read + Seek> Book<R> {
                     let tag = self.scan.tag();
                     match tag.local() {
                         b"workbookPr" if !tag.closes() => {
-                            self.from_1904 = tag.yes(b"date1904", false);
+                            self.common.shared.from_1904 = tag.yes(b"date1904", false);
                         }
                         b"sheet" if !tag.closes() => {
                             let (Some(name), Some(id)) = (tag.text(b"name"), tag.text(b"id"))
@@ -146,7 +115,6 @@ impl<R: Read + Seek> Book<R> {
             return Ok(());
         };
         self.scan.open(entry)?;
-        let mut own: Vec<(u32, u32, Shows)> = Vec::new();
         let mut inside = false;
         loop {
             match self.scan.next()? {
@@ -158,24 +126,12 @@ impl<R: Read + Seek> Book<R> {
                             if let (Some(id), Some(code)) =
                                 (tag.number(b"numFmtId"), tag.text(b"formatCode"))
                             {
-                                let at = OWN + self.shared.formats.len() as u32;
-                                own.push((id, at, date::shows(&code)));
-                                self.shared.formats.push(code);
+                                self.common.shared.add_format(id, code);
                             }
                         }
                         b"xf" if inside && !tag.closes() => {
                             let id = tag.number(b"numFmtId").unwrap_or(0);
-                            let style = own.iter().find(|(n, _, _)| *n == id).map_or_else(
-                                || Style {
-                                    shows: date::builtin(id).1,
-                                    format: id,
-                                },
-                                |(_, format, shows)| Style {
-                                    shows: *shows,
-                                    format: *format,
-                                },
-                            );
-                            self.shared.styles.push(style);
+                            self.common.shared.add_style(id);
                         }
                         _ => {}
                     }
@@ -191,7 +147,7 @@ impl<R: Read + Seek> Book<R> {
             return Ok(());
         };
         self.scan.open(entry)?;
-        let texts = &mut self.shared.texts;
+        let texts = &mut self.common.shared.texts;
         // The places are kept as four bytes each.
         let most = most.min(u32::MAX as usize);
         let mut wanted = false;
@@ -234,25 +190,67 @@ impl<R: Read + Seek> Book<R> {
 
     /// Opens a sheet at its beginning.
     pub fn go(&mut self, pick: &Pick) -> Result<(), Error> {
-        let at = match pick {
-            Pick::First => self.sheets.iter().position(|s| !s.hidden),
-            Pick::At(n) => Some(*n),
-            Pick::Name(name) => {
-                let name = name.to_lowercase();
-                self.sheets
-                    .iter()
-                    .position(|s| s.name.to_lowercase() == name)
-            }
-        };
-        let at = at
-            .filter(|at| *at < self.parts.len())
-            .ok_or(Error::NoSheet)?;
-        let part = self.parts.get(at).map_or("", String::as_str);
-        let entry = self.directory.find(part);
-        self.scan.open(entry.ok_or_else(|| Error::damaged(part))?)?;
-        self.current = at;
+        let at = self.common.find(pick)?;
+        self.common.open(at);
         self.row = 0;
-        self.merged.clear();
+        self.masters.clear();
+        self.start()?;
+        if self.ahead {
+            // Merged cells stand behind the rows.
+            if self.scan.behind(b"mergeCells")? {
+                while self.scan.next()? != Token::End {
+                    self.beside()?;
+                }
+            }
+            self.start()?;
+        }
+        Ok(())
+    }
+
+    /// The part of the sheet that is open.
+    pub fn part(&self) -> &str {
+        let part = self.parts.get(self.common.current);
+        part.map_or("", String::as_str)
+    }
+
+    /// The first part the workbook has of a kind.
+    pub fn related(&self, kind: &str) -> Option<String> {
+        let found = self.relations.iter().find(|r| r.kind == kind && !r.outside);
+        found.map(|r| r.target.clone())
+    }
+
+    fn start(&mut self) -> Result<(), Error> {
+        let part = self
+            .parts
+            .get(self.common.current)
+            .map_or("", String::as_str);
+        let entry = self.directory.find(part);
+        self.scan.open(entry.ok_or_else(|| Error::damaged(part))?)
+    }
+
+    /// Takes in what a sheet says besides its rows, from the tag just read.
+    fn beside(&mut self) -> Result<(), Error> {
+        let tag = self.scan.tag();
+        if tag.closes() {
+            return Ok(());
+        }
+        match tag.local() {
+            b"mergeCell" => {
+                let merged = tag.get(b"ref").and_then(area);
+                let merged = merged.ok_or_else(|| self.scan.stream.damaged())?;
+                self.common.merged.push(merged);
+                if self.common.merged.len() > self.most_merged {
+                    return Err(Error::TooLarge(Limit::Rows));
+                }
+            }
+            b"col" if tag.yes(b"hidden", false) || tag.get(b"width") == Some(b"0") => {
+                if let (Some(from), Some(to)) = (tag.number(b"min"), tag.number(b"max")) {
+                    self.common
+                        .hide(from.saturating_sub(1), to.saturating_sub(1));
+                }
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -276,18 +274,12 @@ impl<R: Read + Seek> Book<R> {
                             line.line = line.number;
                             line.hidden = tag.yes(b"hidden", false);
                             self.cells(line)?;
-                            if !line.slots.is_empty() {
+                            if !line.slots.is_empty() || !line.formulas.is_empty() {
                                 return Ok(true);
                             }
                         }
-                        b"mergeCell" => {
-                            let merged = tag.get(b"ref").and_then(area);
-                            self.merged
-                                .push(merged.ok_or_else(|| self.scan.stream.damaged())?);
-                            if self.merged.len() > self.most_merged {
-                                return Err(Error::TooLarge(Limit::Rows));
-                            }
-                        }
+                        b"mergeCell" if self.ahead => {}
+                        b"mergeCell" | b"col" => self.beside()?,
                         _ => {}
                     }
                 }
@@ -364,7 +356,8 @@ impl<R: Read + Seek> Book<R> {
         if plain && !xml::unescape(self.scan.bytes(), &mut self.value) {
             return Err(self.scan.stream.damaged());
         }
-        let mut wanted = false;
+        let mut wanted = Wanted::Nothing;
+        let mut formula = None;
         loop {
             if plain {
                 break;
@@ -373,25 +366,42 @@ impl<R: Read + Seek> Book<R> {
                 Token::Tag => {
                     let tag = self.scan.tag();
                     match (tag.local(), tag.closes()) {
-                        (b"v" | b"t", closes) => wanted = !closes && !tag.empty(),
+                        (b"v" | b"t", false) if !tag.empty() => wanted = Wanted::Value,
+                        (b"f", false) if self.formulas => {
+                            let shared = tag.get(b"t") == Some(b"shared");
+                            let shared = shared.then(|| tag.number(b"si")).flatten();
+                            formula = Some((shared, String::new()));
+                            if !tag.empty() {
+                                wanted = Wanted::Formula;
+                            }
+                        }
+                        (b"v" | b"t" | b"f", true) => wanted = Wanted::Nothing,
                         (b"rPh", false) => self.scan.skip()?,
                         (b"c", true) => break,
                         _ => {}
                     }
                 }
-                Token::Text if wanted => {
-                    if !xml::unescape(self.scan.bytes(), &mut self.value) {
+                token @ (Token::Text | Token::Raw) if wanted != Wanted::Nothing => {
+                    let to = match (&mut formula, wanted) {
+                        (Some((_, text)), Wanted::Formula) => text,
+                        _ => &mut self.value,
+                    };
+                    let bytes = self.scan.bytes();
+                    let fits = if token == Token::Raw {
+                        std::str::from_utf8(bytes).map(|t| to.push_str(t)).is_ok()
+                    } else {
+                        xml::unescape(bytes, to)
+                    };
+                    if !fits {
                         return Err(self.scan.stream.damaged());
                     }
-                }
-                Token::Raw if wanted => {
-                    let text = std::str::from_utf8(self.scan.bytes());
-                    let text = text.map_err(|_| Error::damaged(self.scan.stream.name()))?;
-                    self.value.push_str(text);
                 }
                 Token::Text | Token::Raw => {}
                 Token::End => return Err(self.scan.stream.damaged()),
             }
+        }
+        if let Some((shared, text)) = formula {
+            self.formula(line, column, shared, text);
         }
         if self.value.is_empty() {
             return Ok(());
@@ -405,7 +415,7 @@ impl<R: Read + Seek> Book<R> {
         let from = line.text.len();
         let slot = match kind {
             Holds::Shared => digits(self.value.trim().as_bytes())
-                .filter(|n| (*n as usize) < self.shared.texts.ends.len())
+                .filter(|n| (*n as usize) < self.common.shared.texts.ends.len())
                 .map(Slot::Shared)
                 .ok_or_else(|| self.scan.stream.damaged())?,
             Holds::Text => {
@@ -422,16 +432,13 @@ impl<R: Read + Seek> Book<R> {
             Holds::Bool => Slot::Bool(matches!(self.value.trim(), "1" | "true")),
             Holds::Date => self.iso(line, from),
             Holds::Number => {
-                let shows = self.shared.shows(style);
+                let shows = self.common.shared.shows(style);
                 let day = (shows != Shows::Number)
                     .then(|| self.value.trim().parse().ok())
                     .flatten()
-                    .and_then(|value| date::when(value, shows, self.from_1904));
+                    .and_then(|value| date::when(value, shows, self.common.shared.from_1904));
                 match day {
-                    Some(When::Day(day)) => Slot::Date(day),
-                    Some(When::Moment(at)) => Slot::DateTime(at),
-                    Some(When::Time(at)) => Slot::Time(at),
-                    Some(When::Lasting(long)) => Slot::Duration(long),
+                    Some(when) => slot_of(when),
                     None => {
                         if !number::plain(&self.value, &mut line.text) {
                             return Err(self.scan.stream.damaged());
@@ -446,24 +453,64 @@ impl<R: Read + Seek> Book<R> {
         Ok(())
     }
 
+    /// Keeps the formula of a cell; one that others share is moved as if it had been copied.
+    fn formula(&mut self, line: &mut Line, column: usize, shared: Option<u32>, text: String) {
+        let from = line.text.len();
+        if text.is_empty() {
+            let master = shared.and_then(|n| self.masters.get(&n));
+            let Some((row, first, bits)) = master else {
+                return;
+            };
+            let down = i64::from(self.row) - i64::from(*row);
+            for bit in formula::shared(bits, down, column as i64 - *first as i64) {
+                match bit {
+                    Bit::Text(text) => line.text.push_str(&text),
+                    Bit::Area(area) => area.write(&mut line.text),
+                    Bit::Columns(whole) => line.text.push_str(&whole.written()),
+                }
+            }
+        } else {
+            line.text.push_str(&text);
+            if let Some(n) = shared {
+                let bits = formula::parse(&text, &|_| Some(0));
+                self.masters.insert(n, (self.row, column, bits));
+            }
+        }
+        let (a, b) = line.since(from);
+        line.formulas.push((column as u32, a, b));
+    }
+
     /// A day written out, which few programs do; text where it is none.
     fn iso(&self, line: &mut Line, from: usize) -> Slot {
-        let text = self.value.trim().trim_end_matches('Z');
-        if let Ok(day) = text.parse()
-            && !text.contains('T')
-        {
-            return Slot::Date(day);
-        }
-        if let Ok(at) = text.parse() {
-            return Slot::DateTime(at);
-        }
-        if let Ok(at) = text.parse() {
-            return Slot::Time(at);
-        }
-        line.text.push_str(&self.value);
-        let (a, b) = line.since(from);
-        Slot::Text(a, b)
+        iso(&self.value, line, from)
     }
+}
+
+/// What stands in the parts of a cell.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wanted {
+    Nothing,
+    Value,
+    Formula,
+}
+
+/// A day written out; text where it is none.
+pub(super) fn iso(value: &str, line: &mut Line, from: usize) -> Slot {
+    let text = value.trim().trim_end_matches('Z');
+    if let Ok(day) = text.parse()
+        && !text.contains('T')
+    {
+        return Slot::Date(day);
+    }
+    if let Ok(at) = text.parse() {
+        return Slot::DateTime(at);
+    }
+    if let Ok(at) = text.parse() {
+        return Slot::Time(at);
+    }
+    line.text.push_str(value);
+    let (a, b) = line.since(from);
+    Slot::Text(a, b)
 }
 
 /// What the tag of a cell says.
@@ -578,7 +625,7 @@ fn area(text: &[u8]) -> Option<Merged> {
 }
 
 /// Characters XML cannot hold are written _x0008_ in a workbook, and _x005F_ stands for the line that would begin one.
-fn characters(text: &mut String, from: usize) {
+pub(super) fn characters(text: &mut String, from: usize) {
     let Some(new) = text.get(from..) else {
         return;
     };

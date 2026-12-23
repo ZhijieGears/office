@@ -99,16 +99,21 @@ impl<'a> Iterator for Attributes<'a> {
     }
 }
 
-/// Puts text without its entities behind `out`; false where it is no text or has an entity nobody declared.
+/// Puts text without its entities behind `out`, every end of a line as a line feed; false where it is no text or has an entity nobody declared.
 pub(crate) fn unescape(text: &[u8], out: &mut String) -> bool {
     let Ok(mut text) = std::str::from_utf8(text) else {
         return false;
     };
-    while let Some(at) = memchr::memchr(b'&', text.as_bytes()) {
+    while let Some(at) = memchr::memchr2(b'&', b'\r', text.as_bytes()) {
         let Some((before, rest)) = text.split_at_checked(at) else {
             return false;
         };
         out.push_str(before);
+        if let Some(rest) = rest.strip_prefix('\r') {
+            out.push('\n');
+            text = rest.strip_prefix('\n').unwrap_or(rest);
+            continue;
+        }
         let Some((name, after)) = rest.get(1..).and_then(|r| r.split_once(';')) else {
             return false;
         };
@@ -199,6 +204,9 @@ mod tests {
         let mut out = String::new();
         assert!(unescape(b"a &lt;b&gt; &amp; &#20013;&#x6587;", &mut out));
         assert_eq!(out, "a <b> & 中文");
+        out.clear();
+        assert!(unescape(b"1\r\n2\r3&#13;\n", &mut out));
+        assert_eq!(out, "1\n2\n3\r\n");
         for bad in [&b"&nbsp;"[..], b"&amp", b"&#xD800;", b"\xFF"] {
             assert!(!unescape(bad, &mut String::new()));
         }

@@ -4,6 +4,7 @@ use std::io::{Read, Seek};
 
 use crate::error::Error;
 use crate::scan::{Scan, Token};
+use crate::tree::{Tree, What};
 use crate::zip::{Directory, key};
 
 /// A line from one part to another.
@@ -141,6 +142,47 @@ pub(crate) fn main_part<R: Read + Seek>(
         .into_iter()
         .find(|r| r.kind == "officeDocument" && !r.outside);
     Ok(main.map(|r| r.target))
+}
+
+/// Puts lines before the end of a part that lists things.
+pub(crate) fn add(before: Option<&[u8]>, lines: &[String], empty: impl Fn() -> String) -> Vec<u8> {
+    let before = before.map_or_else(|| empty().into_bytes(), <[u8]>::to_vec);
+    if lines.is_empty() {
+        return before;
+    }
+    let Some(tree) = Tree::parse(before.clone()) else {
+        return before;
+    };
+    let root = tree.root();
+    let name = tree.tag(root).name().to_vec();
+    let prefix = name
+        .get(..name.len() - tree.local(root).len())
+        .unwrap_or_default();
+    let prefix = String::from_utf8_lossy(prefix).into_owned();
+    let mut out = Vec::with_capacity(before.len() + 200 * lines.len());
+    let open = match tree.what(root) {
+        What::Element(open, _) => open.of(&tree.bytes),
+        What::Text(_) | What::Bytes(_) | What::Slot(_) | What::Section(_) | What::Gone => b"",
+    };
+    out.extend_from_slice(crate::write::HEAD.as_bytes());
+    // One without anything in it closes itself.
+    let open = open
+        .strip_suffix(b"/>")
+        .unwrap_or_else(|| open.strip_suffix(b">").unwrap_or(open));
+    out.extend_from_slice(open);
+    out.push(b'>');
+    for kid in tree.kids(root) {
+        tree.write(*kid, &mut out);
+    }
+    for line in lines {
+        out.push(b'<');
+        out.extend_from_slice(prefix.as_bytes());
+        out.extend_from_slice(line.strip_prefix('<').unwrap_or(line).as_bytes());
+    }
+    out.extend_from_slice(b"</");
+    out.extend_from_slice(&name);
+    out.push(b'>');
+    out
 }
 
 #[cfg(test)]

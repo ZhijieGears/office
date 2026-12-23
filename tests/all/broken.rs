@@ -2,7 +2,7 @@
 
 use std::io::Cursor;
 
-use office::{Data, List, ReadOptions, Reader, Record, Template, TemplateOptions, Value};
+use office::{ReadOptions, Reader};
 
 use crate::common::{book, data, part, zip};
 
@@ -18,7 +18,13 @@ impl Chance {
     }
 }
 
-const BITS: [&[u8]; 24] = [
+const BITS: [&[u8]; 30] = [
+    b"<w:tbl>",
+    b"<w:gridSpan w:val=\"999999999\"/>",
+    b"<w:vMerge/>",
+    b"<mergeCell ref=\"A1:XFD1048576\"/>",
+    b"<w:ins w:id=\"1\">",
+    b"rowspan=99999999",
     b"<",
     b">",
     b"\"",
@@ -56,20 +62,64 @@ fn spoil(bytes: &[u8], chance: &mut Chance) -> Vec<u8> {
     out
 }
 
-fn try_all(file: &[u8]) {
+#[cfg(feature = "template")]
+fn try_template(file: &[u8]) {
+    use office::{Data, List, Record, Template, TemplateOptions, Value};
     let mut all = Record::new();
     let mut list = List::new(["b"]);
     list.push([Data::Value("1".into(), Value::Int(1))]);
     list.push(["x"]);
     all.set("a", list)
         .set("b", Data::Value("2".into(), Value::Bool(true)));
-    let _ = office::kind(Cursor::new(file));
     if let Ok(template) = Template::open(file, &TemplateOptions::default()) {
         let _ = template.fill(&all, Vec::new());
     }
-    if let Ok(mut table) = Reader::open(Cursor::new(file), &ReadOptions::default()) {
-        while let Ok(Some(row)) = table.next() {
-            let _: usize = row.iter().map(|c| c.text().len()).sum();
+}
+
+#[cfg(feature = "edit")]
+fn try_edit(file: &[u8]) {
+    use office::{Edit, Style, Value};
+    let Ok(mut edit) = Edit::open(file.to_vec(), 1 << 24) else {
+        return;
+    };
+    let names: Vec<String> = edit.sheets().map(str::to_owned).collect();
+    let bold = Style {
+        bold: true,
+        wrap: true,
+        ..Style::default()
+    };
+    for name in names {
+        for (row, column) in [(1, 1), (2, 0), (7, 3)] {
+            let _ = edit.set(&name, row, column, Value::Text("new"));
+        }
+        let _ = edit.mark(&name, 1, 0, &bold, Some("note"));
+    }
+    let _ = edit.save(Vec::new());
+}
+
+fn try_all(file: &[u8]) {
+    let _ = office::kind(Cursor::new(file));
+    #[cfg(feature = "template")]
+    try_template(file);
+    #[cfg(feature = "edit")]
+    try_edit(file);
+    #[cfg(feature = "document")]
+    if let Ok(document) = office::document::Document::read(file, &Default::default()) {
+        let _ = (document.text(), document.markdown());
+    }
+    #[cfg(feature = "password")]
+    let _ = file.len() > 5000 || office::unlock(file, "x").is_ok();
+    for all in [false, true] {
+        let options = ReadOptions {
+            repeat_merged: all,
+            formulas: all,
+            ..ReadOptions::default()
+        };
+        if let Ok(mut table) = Reader::open(Cursor::new(file), &options) {
+            while let Ok(Some(row)) = table.next() {
+                let _: usize = row.iter().map(|c| c.text().len()).sum();
+            }
+            let _ = table.pictures();
         }
     }
 }
@@ -102,8 +152,13 @@ fn a_spoilt_file_has_an_answer() {
     files.push(parts.to_vec());
     for (n, parts) in files.iter().enumerate() {
         let whole: Vec<(&str, &[u8])> = parts.iter().map(|(n, b)| (*n, b.as_slice())).collect();
-        let template = Template::open(&zip(&whole), &TemplateOptions::default()).unwrap();
-        assert!(template.problems().is_empty(), "{n}");
+        #[cfg(feature = "template")]
+        {
+            use office::{Template, TemplateOptions};
+            let template = Template::open(&zip(&whole), &TemplateOptions::default()).unwrap();
+            assert!(template.problems().is_empty(), "{n}");
+        }
+        let _ = (n, whole);
         for _ in 0..3000 {
             let mut spoilt = parts.clone();
             let at = if chance.below(4) == 0 {
@@ -127,12 +182,52 @@ fn a_spoilt_archive_has_an_answer() {
         "kinds/a.xls",
         "kinds/locked.xlsx",
         "xlsx/openpyxl.xlsx",
+        "xlsx/pictures.xlsx",
+        "formats/table.xls",
+        "formats/table.ods",
+        "kinds/a.pptx",
         "csv/detect-03.csv",
     ] {
         let file = data(name);
         for _ in 0..400 {
             try_all(&spoil(&file, &mut chance));
             try_all(&file[..chance.below(file.len())]);
+        }
+    }
+}
+
+/// Every number and length in a binary file may be any.
+#[test]
+#[cfg(feature = "formats")]
+fn spoilt_bytes_of_old_files_have_an_answer() {
+    let mut chance = Chance(0xD1B5_4A32_D192_ED03);
+    let file = data("formats/table.xls");
+    for _ in 0..20_000 {
+        let mut spoilt = file.clone();
+        for _ in 0..=chance.below(4) {
+            let at = chance.below(spoilt.len());
+            spoilt[at] = match chance.below(4) {
+                0 => 0xFF,
+                1 => 0,
+                _ => chance.below(256) as u8,
+            };
+        }
+        if let Ok(mut table) = Reader::open(Cursor::new(&spoilt), &ReadOptions::default()) {
+            for n in 0..table.sheets().len() {
+                let _ = table.sheet(&office::Pick::At(n), office::Header::None);
+                while let Ok(Some(row)) = table.next() {
+                    let _: usize = row.iter().map(|c| c.text().len()).sum();
+                }
+            }
+        }
+    }
+    let page = b"<html><table><tr><td rowspan=2 colspan=\"3\">a &amp; b</td><td>c<br>d</tr><tr><td>&#65;</table></html>";
+    for _ in 0..20_000 {
+        let spoilt = spoil(page, &mut chance);
+        if let Ok(mut table) = Reader::open(Cursor::new(&spoilt), &ReadOptions::default()) {
+            while let Ok(Some(row)) = table.next() {
+                let _: usize = row.iter().map(|c| c.text().len()).sum();
+            }
         }
     }
 }

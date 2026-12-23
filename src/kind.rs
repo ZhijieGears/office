@@ -1,5 +1,6 @@
 use std::io::{Read, Seek, SeekFrom};
 
+use crate::compound::{self, Compound};
 use crate::error::{Error, Limit};
 use crate::package::{self, Types};
 use crate::scan::Scan;
@@ -50,6 +51,10 @@ pub enum Kind {
     Ods,
     /// An OpenDocument presentation.
     Odp,
+    /// A web page. Many programs give out their tables as such and call them `.xls`.
+    Html,
+    /// A workbook in the XML of Excel 2003, mostly called `.xls` or `.xml`.
+    SpreadsheetXml,
     /// An Office file under a password: which one cannot be seen.
     Locked,
     /// Another archive.
@@ -83,6 +88,8 @@ impl Kind {
             Self::Odt => "odt",
             Self::Ods => "ods",
             Self::Odp => "odp",
+            Self::Html => "html",
+            Self::SpreadsheetXml => "xml",
             Self::Zip => "zip",
             Self::Locked | Self::Other => "",
         }
@@ -114,6 +121,8 @@ impl Kind {
             Self::Odt => "application/vnd.oasis.opendocument.text",
             Self::Ods => "application/vnd.oasis.opendocument.spreadsheet",
             Self::Odp => "application/vnd.oasis.opendocument.presentation",
+            Self::Html => "text/html",
+            Self::SpreadsheetXml => "application/xml",
             Self::Zip => "application/zip",
             Self::Locked | Self::Other => "application/octet-stream",
         }
@@ -163,6 +172,8 @@ impl Kind {
             | Self::Odt
             | Self::Ods
             | Self::Odp
+            | Self::Html
+            | Self::SpreadsheetXml
             | Self::Locked
             | Self::Zip
             | Self::Other => self,
@@ -170,10 +181,10 @@ impl Kind {
     }
 }
 
-/// How the files of 1997 to 2003 begin.
-pub(crate) const COMPOUND: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
-
 /// Parts an archive may have.
+/// How a workbook of Excel 5 to 2003 begins that is not put into a compound file, as some old programs write them.
+pub(crate) const BARE: [u8; 2] = [0x09, 0x08];
+
 pub(crate) const PARTS: usize = 10_000;
 const TYPES_MOST: u64 = 1 << 20;
 const UNPACKED: u64 = 1 << 30;
@@ -191,13 +202,16 @@ pub(crate) fn of<R: Read + Seek>(file: &mut R) -> Result<Kind, Error> {
     let length = file.seek(SeekFrom::End(0))?;
     file.seek(SeekFrom::Start(0))?;
     let mut first = Vec::new();
-    file.by_ref().take(512).read_to_end(&mut first)?;
-    if first.starts_with(&COMPOUND) {
-        return compound(file, &first);
+    file.by_ref().take(4096).read_to_end(&mut first)?;
+    if first.starts_with(&BARE) {
+        return Ok(Kind::Xls);
+    }
+    if first.starts_with(&compound::MARK) {
+        return compound(file);
     }
     // An archive without a part begins with its end.
     if !first.starts_with(b"PK\x03\x04") && !first.starts_with(b"PK\x05\x06") {
-        return Ok(Kind::Other);
+        return Ok(of_text(&first).unwrap_or(Kind::Other));
     }
     let directory = Directory::read(file, PARTS)?;
     let unpacked = directory
@@ -268,98 +282,64 @@ fn open_document<R: Read + Seek>(scan: &mut Scan<R>, directory: &Directory) -> R
         return Ok(Kind::Zip);
     };
     let said = scan.stream.whole(entry, 200)?;
-    Ok(match said.trim_ascii() {
+    let said = said.trim_ascii();
+    let kind = match said.strip_suffix(b"-template").unwrap_or(said) {
         b"application/vnd.oasis.opendocument.text" => Kind::Odt,
         b"application/vnd.oasis.opendocument.spreadsheet" => Kind::Ods,
         b"application/vnd.oasis.opendocument.presentation" => Kind::Odp,
-        _ => Kind::Zip,
-    })
+        _ => return Ok(Kind::Zip),
+    };
+    let manifest = directory.find("META-INF/manifest.xml");
+    if let Some(entry) = manifest.filter(|e| e.size <= TYPES_MOST) {
+        let said = scan.stream.whole(entry, TYPES_MOST)?;
+        if memchr::memmem::find(&said, b"encryption-data").is_some() {
+            return Ok(Kind::Locked);
+        }
+    }
+    Ok(kind)
 }
 
-/// A compound file is a small file system: the names in its directory tell what it is.
-fn compound<R: Read + Seek>(file: &mut R, head: &[u8]) -> Result<Kind, Error> {
-    let broken = || Error::damaged("");
-    let word = |at: usize| {
-        head.get(at..at + 4)
-            .and_then(|b| b.try_into().ok())
-            .map_or(u32::MAX, u32::from_le_bytes)
-    };
-    let shift = head.get(30).copied().unwrap_or(0);
-    if head.len() < 512 || !matches!(shift, 9 | 12) {
-        return Err(broken());
-    }
-    let sector = 1_u64 << shift;
-    let read = |file: &mut R, n: u32| -> Result<Vec<u8>, Error> {
-        let mut bytes = Vec::new();
-        file.seek(SeekFrom::Start((u64::from(n) + 1) * sector))?;
-        file.by_ref().take(sector).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 == sector {
-            Ok(bytes)
-        } else {
-            Err(broken())
-        }
-    };
-    // The first 109 sectors of the table that says which sector follows which: enough for files of seven megabytes, and the
-    // directory is nearly always in front.
-    let follows = |file: &mut R, n: u32| -> Result<Option<u32>, Error> {
-        let per = (sector / 4) as u32;
-        let table = (n / per) as usize;
-        if table >= 109 {
-            return Ok(None);
-        }
-        let bytes = read(file, word(76 + table * 4))?;
-        let at = (n % per) as usize * 4;
-        let next = bytes.get(at..at + 4).and_then(|b| b.try_into().ok());
-        Ok(next.map(u32::from_le_bytes).filter(|n| *n < 0xFFFF_FFFA))
-    };
-    let mut at = word(48);
-    let mut entries: Vec<(String, [u32; 3])> = Vec::new();
-    for _ in 0..64 {
-        for entry in read(file, at)?.as_chunks::<128>().0 {
-            let name = entry
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .take(32)
-                .map(|c| u16::from_le_bytes(*c))
-                .take_while(|c| *c != 0)
-                .map(|c| char::from_u32(u32::from(c)).unwrap_or('?'))
-                .collect();
-            let link = |at: usize| {
-                let bytes = entry.get(at..at + 4).and_then(|b| b.try_into().ok());
-                bytes.map_or(u32::MAX, u32::from_le_bytes)
-            };
-            entries.push((name, [link(68), link(72), link(76)]));
-        }
-        match follows(file, at)? {
-            Some(next) => at = next,
-            None => break,
-        }
-    }
-    // Only what is right under the root counts: a document may have a workbook inside.
-    let mut open: Vec<u32> = entries
-        .first()
-        .map(|(_, [_, _, child])| *child)
-        .into_iter()
-        .collect();
+/// The names in a compound file tell what it is.
+fn compound<R: Read + Seek>(file: &mut R) -> Result<Kind, Error> {
+    let compound = Compound::open(file)?;
     let mut kind = Kind::Other;
-    for _ in 0..entries.len() {
-        let Some((name, [left, right, _])) =
-            open.pop().map(|n| n as usize).and_then(|n| entries.get(n))
-        else {
-            if open.is_empty() {
-                break;
-            }
-            continue;
-        };
-        open.extend([*left, *right].into_iter().filter(|n| *n != u32::MAX));
-        match name.as_str() {
-            "EncryptedPackage" => return Ok(Kind::Locked),
-            "WordDocument" => kind = Kind::Doc,
-            "Workbook" | "Book" => kind = Kind::Xls,
-            "PowerPoint Document" => kind = Kind::Ppt,
+    for name in compound.names() {
+        // Names in there are the same whatever the case, and some programs write them in capitals.
+        match name.to_ascii_lowercase().as_str() {
+            "encryptedpackage" => return Ok(Kind::Locked),
+            "worddocument" => kind = Kind::Doc,
+            "workbook" | "book" => kind = Kind::Xls,
+            "powerpoint document" => kind = Kind::Ppt,
             _ => {}
         }
     }
     Ok(kind)
+}
+
+/// Whether a text is a web page, or a workbook in the XML of 2003: programs give both out as `.xls`.
+pub(crate) fn of_text(start: &[u8]) -> Option<Kind> {
+    // Looked at letter by letter, two bytes each or one.
+    let small: Vec<u8> = start
+        .iter()
+        .filter(|b| **b != 0)
+        .map(u8::to_ascii_lowercase)
+        .collect();
+    let small = small
+        .strip_prefix(b"\xEF\xBB\xBF")
+        .or(small.strip_prefix(b"\xFF\xFE"))
+        .or(small.strip_prefix(b"\xFE\xFF"))
+        .unwrap_or(&small)
+        .trim_ascii_start();
+    let has = |word: &[u8]| memchr::memmem::find(small, word).is_some();
+    if small.starts_with(b"%pdf-") || small.starts_with(b"{\\rtf") {
+        return Some(Kind::Other);
+    }
+    if small.first() != Some(&b'<') {
+        return None;
+    }
+    if has(b"urn:schemas-microsoft-com:office:spreadsheet") && has(b"<?xml") {
+        return Some(Kind::SpreadsheetXml);
+    }
+    let page = [&b"<html"[..], b"<!doctype html", b"<table", b"<body"];
+    page.iter().any(|p| has(p)).then_some(Kind::Html)
 }

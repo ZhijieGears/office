@@ -3,8 +3,21 @@
 mod book;
 mod csv;
 mod detect;
+mod habits;
+#[cfg(feature = "formats")]
+mod ods;
+#[cfg(feature = "formats")]
+mod page;
+mod picture;
+mod shared;
+#[cfg(feature = "formats")]
+mod xls;
+#[cfg(feature = "formats")]
+mod xlsb;
 
 pub(crate) use book::letters;
+pub use habits::{Habits, Order, Seen};
+pub use picture::Picture;
 
 use std::borrow::Cow;
 use std::io::{Read, Seek, SeekFrom};
@@ -12,7 +25,11 @@ use std::io::{Read, Seek, SeekFrom};
 use jiff::SignedDuration;
 use jiff::civil::{Date, DateTime, Time};
 
+use crate::compound;
 use crate::error::{Error, Limit};
+use crate::kind::{self, Kind};
+use crate::scan::Scan;
+use crate::zip::{Directory, Stream};
 
 /// What is in a cell. A text or a number lives as long as its row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -81,13 +98,16 @@ pub enum Pick {
 }
 
 /// Which row says what the columns are.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Header {
     /// The first with something in it.
     #[default]
     First,
     /// The one with this number, from 1; what is above it is passed over.
     At(u64),
+    /// The first that has all of these, in any order, whatever the case and the space in them: for files with a title or an address above. It is looked for in the first
+    /// hundred rows with something in them.
+    Names(Vec<String>),
     /// None does: every row is a row.
     None,
 }
@@ -105,6 +125,8 @@ pub struct Limits {
     pub texts: usize,
     /// Bytes all that is read has once unpacked.
     pub unpacked: u64,
+    /// Bytes of the pictures of a sheet, together.
+    pub pictures: u64,
 }
 
 impl Default for Limits {
@@ -115,6 +137,7 @@ impl Default for Limits {
             cell: 1 << 20,
             texts: 128 << 20,
             unpacked: 2 << 30,
+            pictures: 256 << 20,
         }
     }
 }
@@ -145,6 +168,10 @@ pub struct ReadOptions {
     pub header: Header,
     /// How much at most.
     pub limits: Limits,
+    /// Gives every one of cells made one the value of the first, instead of leaving the others empty. A sheet is then gone through twice.
+    pub repeat_merged: bool,
+    /// Keeps formulas, for [`Row::formula`].
+    pub formulas: bool,
     /// How a CSV file is written.
     pub csv: Csv,
 }
@@ -152,8 +179,8 @@ pub struct ReadOptions {
 /// What a table was read from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// An Excel workbook.
-    Workbook,
+    /// A workbook, and of which kind.
+    Workbook(Kind),
     /// A text file.
     Csv {
         /// The encoding by its name in the Encoding Standard.
@@ -203,12 +230,15 @@ struct Line {
     hidden: bool,
     text: String,
     slots: Vec<(Slot, u32)>,
+    /// Columns with formulas, and where those stand in `text`.
+    formulas: Vec<(u32, u32, u32)>,
 }
 
 impl Line {
     fn clear(&mut self) {
         self.text.clear();
         self.slots.clear();
+        self.formulas.clear();
         self.hidden = false;
     }
 
@@ -219,6 +249,14 @@ impl Line {
         if let Some(to) = self.slots.get_mut(column) {
             *to = (slot, style);
         }
+    }
+
+    /// Says which row it is, by its number from 0.
+    #[cfg(feature = "formats")]
+    fn is(&mut self, number: u32, hidden: bool) {
+        self.number = u64::from(number) + 1;
+        self.line = self.number;
+        self.hidden = hidden;
     }
 
     /// The place of what was put into `text` since it was so long.
@@ -243,11 +281,145 @@ impl Texts {
     }
 }
 
+/// What is known of a workbook and of the sheet that is being read.
+#[derive(Debug)]
+struct Common {
+    kind: Kind,
+    sheets: Vec<Sheet>,
+    current: usize,
+    shared: shared::Shared,
+    merged: Vec<Merged>,
+    /// First and last of columns people do not see.
+    hidden: Vec<(u32, u32)>,
+}
+
+impl Default for Common {
+    fn default() -> Self {
+        Self {
+            kind: Kind::Xlsx,
+            sheets: Vec::new(),
+            current: 0,
+            shared: shared::Shared::default(),
+            merged: Vec::new(),
+            hidden: Vec::new(),
+        }
+    }
+}
+
+impl Common {
+    fn find(&self, pick: &Pick) -> Result<usize, Error> {
+        let at = match pick {
+            Pick::First => self.sheets.iter().position(|s| !s.hidden),
+            Pick::At(n) => Some(*n),
+            Pick::Name(name) => {
+                let name = name.to_lowercase();
+                let is = |s: &Sheet| s.name.to_lowercase() == name;
+                self.sheets.iter().position(is)
+            }
+        };
+        at.filter(|at| *at < self.sheets.len())
+            .ok_or(Error::NoSheet)
+    }
+
+    fn open(&mut self, sheet: usize) {
+        self.current = sheet;
+        self.merged.clear();
+        self.hidden.clear();
+    }
+
+    fn hide(&mut self, from: u32, to: u32) {
+        // Files say it column by column, or for thousands that have nothing in them.
+        if self.hidden.len() < 16_384 {
+            self.hidden.push((from, to));
+        }
+    }
+}
+
+/// Cells made one whose value is to stand in all of them.
+#[derive(Debug, Default)]
+struct Repeats {
+    /// By their first row, and how many of them were begun.
+    all: Vec<Merged>,
+    next: usize,
+    /// Those the row being read is in, with the value of the first cell.
+    open: Vec<(Merged, Slot, u32, String)>,
+    /// Cells that may still be filled in.
+    left: u64,
+}
+
+impl Repeats {
+    fn new(merged: &[Merged], rows: u64) -> Self {
+        let mut all = merged.to_vec();
+        all.sort_by_key(|m| (m.rows.0, m.columns.0));
+        Self {
+            all,
+            next: 0,
+            open: Vec::new(),
+            left: rows.saturating_mul(16),
+        }
+    }
+
+    fn fill(&mut self, line: &mut Line) -> Result<(), Error> {
+        let row = u32::try_from(line.number).unwrap_or(u32::MAX);
+        self.open.retain(|(m, ..)| m.rows.1 >= row);
+        while let Some(merged) = self.all.get(self.next).filter(|m| m.rows.0 <= row) {
+            self.next += 1;
+            // Where the first row is missing, nothing stands in it.
+            if merged.rows.0 < row {
+                continue;
+            }
+            let first = line.slots.get(merged.columns.0 as usize).copied();
+            let Some((slot, style)) = first.filter(|(s, _)| !matches!(s, Slot::Empty)) else {
+                continue;
+            };
+            let text = match slot {
+                Slot::Text(a, b) | Slot::Number(a, b) | Slot::Error(a, b) => {
+                    line.text.get(a as usize..b as usize).unwrap_or_default()
+                }
+                Slot::Empty
+                | Slot::Shared(_)
+                | Slot::Bool(_)
+                | Slot::Date(_)
+                | Slot::DateTime(_)
+                | Slot::Time(_)
+                | Slot::Duration(_) => "",
+            };
+            self.open.push((*merged, slot, style, text.to_owned()));
+        }
+        for (merged, slot, style, text) in &self.open {
+            let from = line.text.len();
+            line.text.push_str(text);
+            let (a, b) = line.since(from);
+            let slot = match slot {
+                Slot::Text(..) => Slot::Text(a, b),
+                Slot::Number(..) => Slot::Number(a, b),
+                Slot::Error(..) => Slot::Error(a, b),
+                Slot::Empty
+                | Slot::Shared(_)
+                | Slot::Bool(_)
+                | Slot::Date(_)
+                | Slot::DateTime(_)
+                | Slot::Time(_)
+                | Slot::Duration(_) => *slot,
+            };
+            let width = u64::from(merged.columns.1.saturating_sub(merged.columns.0)) + 1;
+            self.left = self
+                .left
+                .checked_sub(width)
+                .ok_or(Error::TooLarge(Limit::Repeats))?;
+            for column in merged.columns.0..=merged.columns.1.min(16_383) {
+                line.put(column as usize, slot, *style);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A row of a table, until the next one is asked for.
 #[derive(Clone, Copy, Debug)]
 pub struct Row<'a> {
     line: &'a Line,
-    book: Option<&'a book::Shared>,
+    book: Option<&'a shared::Shared>,
 }
 
 impl<'a> Row<'a> {
@@ -298,6 +470,13 @@ impl<'a> Row<'a> {
         }
     }
 
+    /// The formula of a cell without its `=`, if [`ReadOptions::formulas`] asked for them. A cell that has one and is empty was never reckoned by a program.
+    pub fn formula(&self, column: usize) -> Option<&'a str> {
+        let line = self.line;
+        let found = line.formulas.iter().find(|(c, ..)| *c as usize == column)?;
+        line.text.get(found.1 as usize..found.2 as usize)
+    }
+
     fn cell(&self, slot: Slot) -> Cell<'a> {
         let line = self.line;
         let text = |from: u32, to: u32| line.text.get(from as usize..to as usize);
@@ -309,6 +488,7 @@ impl<'a> Row<'a> {
             Slot::Shared(n) => self
                 .book
                 .and_then(|b| b.texts.get(n))
+                .filter(|t| !t.is_empty())
                 .map_or(Cell::Empty, Cell::Text),
             Slot::Bool(yes) => Cell::Bool(yes),
             Slot::Date(day) => Cell::Date(day),
@@ -327,6 +507,118 @@ impl<'a> Row<'a> {
 enum Body<R> {
     Book(book::Book<R>),
     Lines(csv::Lines<R>),
+    #[cfg(feature = "formats")]
+    Binary(xlsb::Binary<R>),
+    #[cfg(feature = "formats")]
+    Old(xls::Old<R>),
+    #[cfg(feature = "formats")]
+    Open(ods::Content<R>),
+    #[cfg(feature = "formats")]
+    Page(page::Page<R>),
+}
+
+impl<R: Read + Seek> Body<R> {
+    fn open(mut file: R, options: &ReadOptions) -> Result<Self, Error> {
+        file.seek(SeekFrom::Start(0))?;
+        let mut first = Vec::new();
+        file.by_ref().take(4096).read_to_end(&mut first)?;
+        if first.starts_with(b"PK\x03\x04") {
+            let limits = &options.limits;
+            let directory = Directory::read(&mut file, kind::PARTS)?;
+            let mut scan = Scan::new(Stream::new(file, limits.unpacked), limits.cell);
+            return match kind::of_archive(&mut scan, &directory)? {
+                kind @ (Kind::Xlsx | Kind::Xlsm | Kind::Xltx | Kind::Xltm) => {
+                    book::Book::open(scan, directory, kind, options).map(Self::Book)
+                }
+                #[cfg(feature = "formats")]
+                Kind::Xlsb => xlsb::Binary::open(scan, directory, options).map(Self::Binary),
+                #[cfg(feature = "formats")]
+                Kind::Ods => ods::Content::open(scan, directory, options).map(Self::Open),
+                other => Err(Error::WrongKind(other)),
+            };
+        }
+        if first.starts_with(&compound::MARK)
+            || first.starts_with(&kind::BARE)
+            || first.starts_with(b"PK\x05\x06")
+        {
+            return match kind::of(&mut file)? {
+                #[cfg(feature = "formats")]
+                Kind::Xls => xls::Old::open(file, options).map(Self::Old),
+                other => Err(Error::WrongKind(other)),
+            };
+        }
+        match kind::of_text(&first) {
+            None => csv::Lines::open(file, options).map(Self::Lines),
+            #[cfg(feature = "formats")]
+            Some(kind @ (Kind::Html | Kind::SpreadsheetXml)) => {
+                page::Page::open(file, kind, options).map(Self::Page)
+            }
+            Some(other) => Err(Error::WrongKind(other)),
+        }
+    }
+
+    fn go(&mut self, sheet: &Pick) -> Result<(), Error> {
+        match self {
+            Self::Book(book) => book.go(sheet),
+            Self::Lines(lines) => match sheet {
+                Pick::First | Pick::At(0) => lines.again(),
+                Pick::At(_) | Pick::Name(_) => Err(Error::NoSheet),
+            },
+            #[cfg(feature = "formats")]
+            Self::Binary(book) => book.go(sheet),
+            #[cfg(feature = "formats")]
+            Self::Old(book) => book.go(sheet),
+            #[cfg(feature = "formats")]
+            Self::Open(book) => book.go(sheet),
+            #[cfg(feature = "formats")]
+            Self::Page(page) => page.go(sheet),
+        }
+    }
+
+    fn next(&mut self, line: &mut Line) -> Result<bool, Error> {
+        match self {
+            Self::Book(book) => book.next(line),
+            Self::Lines(lines) => lines.next(line),
+            #[cfg(feature = "formats")]
+            Self::Binary(book) => book.next(line),
+            #[cfg(feature = "formats")]
+            Self::Old(book) => book.next(line),
+            #[cfg(feature = "formats")]
+            Self::Open(book) => book.next(line),
+            #[cfg(feature = "formats")]
+            Self::Page(page) => page.next(line),
+        }
+    }
+
+    fn common(&self) -> Option<&Common> {
+        match self {
+            Self::Book(book) => Some(&book.common),
+            Self::Lines(_) => None,
+            #[cfg(feature = "formats")]
+            Self::Binary(book) => Some(&book.common),
+            #[cfg(feature = "formats")]
+            Self::Old(book) => Some(&book.common),
+            #[cfg(feature = "formats")]
+            Self::Open(book) => Some(&book.common),
+            #[cfg(feature = "formats")]
+            Self::Page(page) => Some(&page.common),
+        }
+    }
+
+    fn into_file(self) -> R {
+        match self {
+            Self::Book(book) => book.scan.stream.into_file(),
+            Self::Lines(lines) => lines.into_file(),
+            #[cfg(feature = "formats")]
+            Self::Binary(book) => book.scan.stream.into_file(),
+            #[cfg(feature = "formats")]
+            Self::Old(book) => book.into_file(),
+            #[cfg(feature = "formats")]
+            Self::Open(book) => book.scan.stream.into_file(),
+            #[cfg(feature = "formats")]
+            Self::Page(page) => page.into_file(),
+        }
+    }
 }
 
 /// Reads an Excel workbook or a CSV file, whichever it is, row by row. In memory are the row being looked at and the texts a
@@ -336,65 +628,67 @@ pub struct Reader<R> {
     body: Box<Body<R>>,
     line: Line,
     header: Vec<String>,
+    /// Which row that is, to find it again.
+    head: Header,
     limits: Limits,
     rows: u64,
+    repeats: Option<Repeats>,
 }
 
 impl<R: Read + Seek> Reader<R> {
     /// Opens a table and reads its header. What it is, is told by what is in it.
-    pub fn open(mut file: R, options: &ReadOptions) -> Result<Self, Error> {
-        file.seek(SeekFrom::Start(0))?;
-        let mut first = [0; 8];
-        let mut got = 0;
-        while let Some(room) = first.get_mut(got..).filter(|r| !r.is_empty()) {
-            match file.read(room)? {
-                0 => break,
-                n => got += n,
-            }
-        }
+    pub fn open(file: R, options: &ReadOptions) -> Result<Self, Error> {
+        let body = Body::open(file, options)?;
         let limits = options.limits;
-        let body = if first.starts_with(b"PK\x03\x04") {
-            Body::Book(book::Book::open(file, options)?)
-        } else if first == crate::kind::COMPOUND {
-            return Err(Error::WrongKind(crate::kind::of(&mut file)?));
-        } else {
-            Body::Lines(csv::Lines::open(file, options)?)
-        };
         let mut reader = Self {
             body: Box::new(body),
             line: Line::default(),
             header: Vec::new(),
+            head: options.header.clone(),
             limits,
             rows: 0,
+            repeats: options.repeat_merged.then(Repeats::default),
         };
-        reader.head(options.header)?;
+        reader.head()?;
         Ok(reader)
     }
 
     /// Goes to another sheet of the workbook, or to its beginning again. What was read once is not read again.
     pub fn sheet(&mut self, sheet: &Pick, header: Header) -> Result<(), Error> {
-        match self.body.as_mut() {
-            Body::Book(book) => book.go(sheet)?,
-            Body::Lines(lines) => match sheet {
-                Pick::First | Pick::At(0) => lines.again()?,
-                Pick::At(_) | Pick::Name(_) => return Err(Error::NoSheet),
-            },
-        }
-        self.head(header)
+        self.body.go(sheet)?;
+        self.head = header;
+        self.head()
     }
 
-    fn head(&mut self, header: Header) -> Result<(), Error> {
+    fn head(&mut self) -> Result<(), Error> {
         self.header.clear();
         self.rows = 0;
-        if header == Header::None {
-            return Ok(());
+        if self.repeats.is_some() {
+            let merged = self.common().map_or(&[][..], |c| &c.merged);
+            self.repeats = Some(Repeats::new(merged, self.limits.rows));
         }
+        let wanted: Vec<String> = match &self.head {
+            Header::None => return Ok(()),
+            Header::Names(names) => names.iter().map(|n| same(n)).collect(),
+            Header::First | Header::At(_) => Vec::new(),
+        };
+        let mut seen = 0;
         while self.advance()? {
-            if let Header::At(n) = header {
+            seen += 1;
+            if let Header::At(n) = self.head {
                 match self.line.number.cmp(&n) {
                     std::cmp::Ordering::Less => continue,
                     std::cmp::Ordering::Equal => {}
                     std::cmp::Ordering::Greater => break,
+                }
+            }
+            if !wanted.is_empty() {
+                let there: Vec<String> = self.row().iter().map(|c| same(&c.text())).collect();
+                if !wanted.iter().all(|w| there.contains(w)) {
+                    if seen == 100 {
+                        break;
+                    }
+                    continue;
                 }
             }
             let names = self.row().iter().map(|c| c.text().trim().to_owned());
@@ -409,26 +703,23 @@ impl<R: Read + Seek> Reader<R> {
 
     /// What was read: a workbook, or a text file and how it is written.
     pub fn source(&self) -> Source {
-        match self.body.as_ref() {
-            Body::Book(_) => Source::Workbook,
-            Body::Lines(lines) => lines.source(),
+        if let Body::Lines(lines) = self.body.as_ref() {
+            return lines.source();
         }
+        Source::Workbook(self.common().map_or(Kind::Other, |c| c.kind))
     }
 
     /// The sheets there are, in their order. Those that hold only a chart are not among them.
     pub fn sheets(&self) -> &[Sheet] {
-        match self.body.as_ref() {
-            Body::Book(book) => &book.sheets,
-            Body::Lines(lines) => &lines.sheets,
+        if let Body::Lines(lines) = self.body.as_ref() {
+            return &lines.sheets;
         }
+        self.common().map_or(&[], |c| &c.sheets)
     }
 
     /// Which of the sheets is being read.
     pub fn current(&self) -> usize {
-        match self.body.as_ref() {
-            Body::Book(book) => book.current,
-            Body::Lines(_) => 0,
-        }
+        self.common().map_or(0, |c| c.current)
     }
 
     /// The names of the columns without the space around them; empty with [`Header::None`]. One may be empty, or there twice.
@@ -436,17 +727,37 @@ impl<R: Read + Seek> Reader<R> {
         &self.header
     }
 
-    /// The first column of a name, exactly.
+    /// The first column of a name, whatever the case and the space in it: `unit price` finds `Unit\nPrice`.
     pub fn column(&self, name: &str) -> Option<usize> {
-        self.header.iter().position(|h| h == name)
+        let name = same(name);
+        self.header.iter().position(|h| same(h) == name)
     }
 
-    /// Cells made one in this sheet: known once its rows are all read, as the file has them behind the rows.
+    /// Whether people do not see a column. Known once the first row is read, or the header is.
+    pub fn is_column_hidden(&self, column: usize) -> bool {
+        let is = |(from, to): &(u32, u32)| (*from as usize..=*to as usize).contains(&column);
+        self.common().is_some_and(|c| c.hidden.iter().any(is))
+    }
+
+    /// Cells made one in this sheet: known once its rows are all read, as the file has them behind the rows; from the beginning with
+    /// [`ReadOptions::repeat_merged`].
     pub fn merged(&self) -> &[Merged] {
-        match self.body.as_ref() {
-            Body::Book(book) => &book.merged,
-            Body::Lines(_) => &[],
-        }
+        self.common().map_or(&[], |c| &c.merged)
+    }
+
+    /// The pictures of this sheet, by the cell their upper left corner is in or that they are put into. Then the sheet begins again: its first row comes next.
+    pub fn pictures(&mut self) -> Result<Vec<Picture>, Error> {
+        let most = self.limits.pictures;
+        let Body::Book(book) = self.body.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let (all, sheet) = (picture::pictures(book, most)?, book.common.current);
+        self.sheet(&Pick::At(sheet), self.head.clone())?;
+        Ok(all)
+    }
+
+    fn common(&self) -> Option<&Common> {
+        self.body.common()
     }
 
     /// The next row with something in it.
@@ -464,12 +775,11 @@ impl<R: Read + Seek> Reader<R> {
 
     fn advance(&mut self) -> Result<bool, Error> {
         loop {
-            let there = match self.body.as_mut() {
-                Body::Book(book) => book.next(&mut self.line)?,
-                Body::Lines(lines) => lines.next(&mut self.line)?,
-            };
-            if !there {
+            if !self.body.next(&mut self.line)? {
                 return Ok(false);
+            }
+            if let Some(repeats) = &mut self.repeats {
+                repeats.fill(&mut self.line)?;
             }
             let mut len = self.line.slots.len();
             let row = self.row();
@@ -480,7 +790,7 @@ impl<R: Read + Seek> Reader<R> {
                 return Err(Error::TooLarge(Limit::Columns));
             }
             self.line.slots.truncate(len);
-            if len > 0 {
+            if len > 0 || !self.line.formulas.is_empty() {
                 return Ok(true);
             }
         }
@@ -489,18 +799,18 @@ impl<R: Read + Seek> Reader<R> {
     fn row(&self) -> Row<'_> {
         Row {
             line: &self.line,
-            book: match self.body.as_ref() {
-                Body::Book(book) => Some(&book.shared),
-                Body::Lines(_) => None,
-            },
+            book: self.common().map(|c| &c.shared),
         }
     }
 
     /// Gives the file back.
     pub fn into_inner(self) -> R {
-        match *self.body {
-            Body::Book(book) => book.scan.stream.into_file(),
-            Body::Lines(lines) => lines.into_file(),
-        }
+        self.body.into_file()
     }
+}
+
+/// A name without what does not tell it from others: the case, and how much space of what sort is in it.
+fn same(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
