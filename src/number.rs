@@ -24,6 +24,43 @@ pub(crate) fn weight(text: &str) -> usize {
         .count()
 }
 
+/// Whether a workbook keeps all of a number: 15 digits are enough to write it, without the zeros at its end.
+pub(crate) fn fits(text: &str) -> bool {
+    if text.len() <= DIGITS {
+        return true;
+    }
+    let zeros = |t: &str| t.trim_end_matches('0').len();
+    let mut end = text.len();
+    if let Some(point) = text.find('.') {
+        end = zeros(text);
+        if end == point + 1 {
+            end = point;
+        }
+    }
+    let mut short = text.get(..end).unwrap_or_default();
+    if !short.contains('.') {
+        short = short.trim_end_matches('0');
+    }
+    // Beyond what a double reaches, up or down, nothing would be left of it.
+    let nothing = weight(text) == 0;
+    weight(short) <= DIGITS
+        && text
+            .parse::<f64>()
+            .is_ok_and(|n| n.is_finite() && (nothing || n.abs() >= f64::MIN_POSITIVE))
+}
+
+/// The same of a whole number.
+pub(crate) fn fits_whole(n: i64) -> bool {
+    let mut n = n.unsigned_abs();
+    while n >= 10_u64.pow(DIGITS as u32) {
+        if n % 10 != 0 {
+            return false;
+        }
+        n /= 10;
+    }
+    true
+}
+
 /// Writes the number a workbook keeps as `text` the way people see it: at most 15 digits that count, so 0.30000000000000004 is
 /// 0.3; whole numbers up to 2^53, which are kept exactly, stay as they are. False where it is no number.
 pub(crate) fn plain(text: &str, out: &mut String) -> bool {

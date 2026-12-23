@@ -222,6 +222,24 @@ fn the_xml_of_excel_2003_is_read() {
     assert_eq!(reader.merged()[0].columns, (0, 1));
 }
 
+/// A note in a cell has a `Data` too; what is known of a sheet beside its rows stands behind them.
+#[test]
+fn notes_and_hidden_sheets_of_excel_2003_are_told_apart() {
+    let file = r#"<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Kept"><Table><Row><Cell><Data ss:Type="String">secret</Data></Cell></Row></Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><Visible>SheetHidden</Visible></WorksheetOptions></Worksheet><Worksheet ss:Name="Seen"><Table><Row><Cell><Data ss:Type="String">Price</Data><Comment ss:Author="x"><ss:Data xmlns="http://www.w3.org/TR/REC-html40"><B>x:</B> why?</ss:Data></Comment></Cell></Row><Row><Cell><Data ss:Type="Number">5</Data><Comment><ss:Data>doubtful</ss:Data></Comment></Cell></Row></Table></Worksheet></Workbook>"#;
+    let mut reader = open(file.into(), &ReadOptions::default()).unwrap();
+    let hidden: Vec<bool> = reader.sheets().iter().map(|s| s.hidden).collect();
+    assert_eq!(hidden, [true, false]);
+    assert_eq!(reader.header(), ["Price"]);
+    assert_eq!(rows(&mut reader).unwrap(), ["2: 5"]);
+    let cut = file.replace("</Table></Worksheet></Workbook>", "");
+    assert_eq!(
+        open(cut.into(), &ReadOptions::default())
+            .unwrap_err()
+            .code(),
+        "damaged"
+    );
+}
+
 /// Old programs write what is in a workbook without the file system around it.
 #[test]
 fn a_bare_old_workbook_is_read() {

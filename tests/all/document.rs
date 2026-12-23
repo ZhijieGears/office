@@ -7,8 +7,9 @@ const ROOT: &str = r#"<Relationships><Relationship Id="r" Type="http://x/officeD
 
 /// A Word file by what is in its body and the parts beside it, each `kind part content`.
 fn word(body: &str, others: &[(&str, &str, &str)]) -> Vec<u8> {
-    let document =
-        format!(r#"<w:document xmlns:w="w" xmlns:r="r"><w:body>{body}</w:body></w:document>"#);
+    let document = format!(
+        r#"<w:document xmlns:w="w" xmlns:r="r" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:v="urn:schemas-microsoft-com:vml"><w:body>{body}</w:body></w:document>"#
+    );
     let mut relations = String::from(
         r#"<Relationships><Relationship Id="web" Type="http://x/hyperlink" Target="https://example.com/a b" TargetMode="External"/>"#,
     );

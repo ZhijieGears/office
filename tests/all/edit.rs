@@ -142,10 +142,18 @@ fn formulas_that_shared_the_one_that_is_gone_keep_theirs() {
         between(&sheet, "<sheetData>", "<row r=\"9\""),
         "<row r=\"2\"><c r=\"B2\"><v>7</v></c></row><row r=\"3\"><c r=\"B3\" s=\"0\"><f>A3*$A$1&amp;&quot;&quot;</f><v>2</v></c><c r=\"C3\"><v>5</v></c></row><row r=\"4\"><c r=\"A4\" t=\"b\"><v>1</v></c><c r=\"B4\"><f>A4*$A$1&amp;&quot;&quot;</f><v>3</v></c></row>"
     );
+    // Any cell of an array is refused at once, and nothing else is lost.
     let mut edit = Edit::open(book(rows, ""), MOST).unwrap();
-    edit.set("S", 9, 0, Value::Int(1)).unwrap();
-    let e = edit.save(Vec::new()).unwrap_err();
-    assert_eq!(e.to_string(), "bad_value: array in row 9, column 0");
+    edit.set("S", 1, 0, Value::Int(4)).unwrap();
+    for row in [9, 10] {
+        let e = edit.set("S", row, 0, Value::Int(1)).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            format!("bad_value: array in row {row}, column 0")
+        );
+    }
+    let after = part(&edit.save(Vec::new()).unwrap(), "xl/s.xml");
+    assert!(after.contains("<c r=\"A1\"><v>4</v></c>"), "{after}");
 }
 
 #[test]
@@ -238,4 +246,144 @@ fn a_bare_workbook_gets_what_it_lacks() {
     assert!(types.contains("Extension=\"rels\"") && types.contains("Extension=\"vml\""));
     assert!(part(&after, "xl/styles.xml").contains("FFFF0000"));
     assert!(part(&after, "xl/_rels/workbook.xml.rels").contains("/xl/styles.xml"));
+}
+
+/// A cell that was not there looks as its row does, else as its column.
+#[test]
+fn a_new_cell_looks_like_those_around_it() {
+    let sheet = r#"<cols><col min="2" max="3" style="1"/><col min="5" max="5"/></cols><sheetData><row r="2" s="2" customFormat="1"><c r="A2"/></row><row r="3" s="2"/></sheetData>"#;
+    let after = edited(crate::common::sheet(sheet), |e| {
+        for (row, column) in [(1, 1), (1, 3), (2, 1), (2, 4), (3, 2), (4, 4)] {
+            e.set("S", row, column, Value::Int(1)).unwrap();
+        }
+    });
+    let sheet = part(&after, "xl/s.xml");
+    let cells: Vec<&str> = sheet
+        .split("<c ")
+        .skip(1)
+        .map(|c| c.split_once('>').unwrap().0)
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            "r=\"B1\" s=\"1\"",
+            "r=\"D1\"",
+            "r=\"A2\"/",
+            "r=\"B2\" s=\"2\"",
+            "r=\"E2\" s=\"2\"",
+            "r=\"C3\" s=\"1\"",
+            "r=\"E4\""
+        ]
+    );
+}
+
+#[test]
+fn a_cell_leads_where_it_is_told() {
+    let there = r#"<sheetData/><mergeCells/><hyperlinks><hyperlink ref="A1" location="S!B2"/><hyperlink ref="A2:B3" location="S!B2"/></hyperlinks><pageMargins/><legacyDrawing xmlns:r="r" r:id="q"/>"#;
+    for sheet in [
+        there,
+        "<sheetData/><mergeCells/><pageMargins/>",
+        "<sheetData/>",
+    ] {
+        let after = edited(crate::common::sheet(sheet), |e| {
+            for (row, to) in [
+                (1, "https://example.com/?a=1&b=\"2\""),
+                (2, "mailto:a@b"),
+                (3, "HTTPS://example.com"),
+            ] {
+                e.set("S", row, 0, Value::Link("x", to)).unwrap();
+            }
+            for to in [
+                "javascript:alert(1)",
+                "S!A1",
+                &format!("https://{}", "x".repeat(2079)),
+            ] {
+                let e = e.set("S", 9, 0, Value::Link("x", to)).unwrap_err();
+                assert_eq!(e.to_string(), "bad_value: link in row 9, column 0");
+            }
+        });
+        let text = part(&after, "xl/s.xml");
+        let links = between(&text, "<hyperlinks>", "</hyperlinks>");
+        assert_eq!(links.matches("ref=\"A1\"").count(), 1, "{text}");
+        assert_eq!(links.contains("A2:B3"), sheet == there);
+        assert_eq!(links.matches(" r:id=").count(), 3, "{text}");
+        // In the place a sheet has for them.
+        let behind = &text[text.find("</hyperlinks>").unwrap() + 13..];
+        let before = &text[..text.find("<hyperlinks>").unwrap()];
+        assert!(
+            before.ends_with(if sheet.contains("merge") {
+                "<mergeCells/>"
+            } else {
+                "</sheetData>"
+            }),
+            "{text}"
+        );
+        assert!(
+            behind.starts_with(if sheet.contains("page") {
+                "<pageMargins/>"
+            } else {
+                "</worksheet>"
+            }),
+            "{text}"
+        );
+        let lines = part(&after, "xl/_rels/s.xml.rels");
+        assert!(
+            lines.contains(
+                "Target=\"https://example.com/?a=1&amp;b=&quot;2&quot;\" TargetMode=\"External\""
+            ),
+            "{lines}"
+        );
+        assert_eq!(lines.matches("/hyperlink\"").count(), 3);
+    }
+}
+
+/// Elements of others stay as they are, and of several ways the one that is read is the one that changes.
+#[test]
+fn only_its_own_cells_change() {
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let ways = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    let sheet = format!(
+        "<worksheet xmlns=\"{main}\" xmlns:f=\"urn:x\" xmlns:mc=\"{ways}\"><sheetData><row r=\"1\"><f:c r=\"A1\"><v>6</v></f:c><c r=\"A1\"><f:v>6</f:v><v>1</v></c><c r=\"C1\"/></row>\
+         <mc:AlternateContent><mc:Choice Requires=\"f\"><row r=\"2\"><c r=\"A2\"><v>6</v></c></row></mc:Choice><mc:Fallback xmlns:g=\"urn:g\"><row r=\"2\"><c r=\"A2\"><v>2</v></c><c r=\"B2\" g:x=\"1\"/></row></mc:Fallback></mc:AlternateContent></sheetData></worksheet>"
+    );
+    let units =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    for bytes in [
+        sheet.clone().into_bytes(),
+        units(&format!("\u{feff}{sheet}")),
+    ] {
+        let before = crate::common::parts(&bytes, b"<sst/>");
+        assert_eq!(read(before.clone(), &bare()).unwrap(), ["1: 1", "2: 2"]);
+        let after = edited(before, |e| {
+            e.set("S", 1, 1, Value::Int(3)).unwrap();
+            e.set("S", 2, 0, Value::Int(4)).unwrap();
+        });
+        assert_eq!(read(after.clone(), &bare()).unwrap(), ["1: 1 | 3", "2: 4"]);
+        let text = part(&after, "xl/s.xml");
+        assert!(
+            text.contains("<f:c r=\"A1\"><v>6</v></f:c>") && text.contains("<f:v>6</f:v><v>1</v>"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Choice") && text.contains("<row r=\"2\" xmlns:g=\"urn:g\">"),
+            "{text}"
+        );
+    }
+}
+
+/// Notes in more sheets than one: the kinds of new parts are said once.
+#[test]
+fn notes_in_two_sheets() {
+    let mut w = office::Writer::workbook(Vec::new(), &office::WorkbookOptions::default()).unwrap();
+    for name in ["A", "B"] {
+        w.sheet(name, vec![office::Column::new("a")]).unwrap();
+    }
+    let after = edited(w.finish().unwrap(), |e| {
+        for name in ["A", "B"] {
+            e.mark(name, 1, 0, &Style::default(), Some("x")).unwrap();
+        }
+    });
+    let types = part(&after, "[Content_Types].xml");
+    assert_eq!(types.matches("Extension=\"vml\"").count(), 1, "{types}");
+    assert_eq!(types.matches("comments+xml").count(), 2);
 }

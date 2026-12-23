@@ -1,5 +1,6 @@
-use super::mark::{Act, Said, Words};
+use super::mark::{self, Act, Said, Words};
 use crate::write::letters;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 /// A part of a Word document.
@@ -107,6 +108,8 @@ pub enum Fault {
     Outside,
     /// The field holds something else than the mark is for.
     WrongSort,
+    /// A formula names a place in rows that are repeated, and which of them it means cannot be known.
+    Unclear,
 }
 
 impl Fault {
@@ -124,6 +127,7 @@ impl Fault {
             Self::Unknown => "unknown",
             Self::Outside => "outside",
             Self::WrongSort => "wrong_sort",
+            Self::Unclear => "unclear",
         }
     }
 }
@@ -133,7 +137,7 @@ impl Fault {
 pub struct Problem {
     /// What is wrong.
     pub fault: Fault,
-    /// The mark as it stands there; empty where it is not about one.
+    /// The mark as it stands there, or the place a formula names; empty where it is about neither.
     pub mark: String,
     /// Where it stands.
     pub place: Place,
@@ -188,7 +192,7 @@ pub enum Sort {
 
 /// The fields there are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Fields(Vec<(String, Field)>);
+pub struct Fields(BTreeMap<String, Field>);
 
 impl Fields {
     /// None yet.
@@ -196,24 +200,34 @@ impl Fields {
         Self::default()
     }
 
-    /// With one more.
+    /// With one more, or another of that name.
     #[must_use]
     pub fn with(mut self, name: impl Into<String>, field: Field) -> Self {
-        self.0.push((name.into(), field));
+        self.0.insert(name.into(), field);
         self
     }
 
     fn get(&self, name: &str) -> Option<&Field> {
-        self.0.iter().find(|(n, _)| n == name).map(|(_, f)| f)
+        self.0.get(name)
     }
 
-    /// Whether some list has a field of this name.
-    fn deep(&self, name: &str) -> bool {
-        self.0.iter().any(|(_, field)| match field {
-            Field::List(fields) => fields.get(name).is_some() || fields.deep(name),
-            Field::Record(fields) => fields.deep(name),
-            Field::Text | Field::Value | Field::Picture => false,
-        })
+    /// The names of the fields of its lists, however deep.
+    fn listed(&self) -> HashSet<&str> {
+        let mut all = HashSet::new();
+        let mut waiting = vec![(self, false)];
+        while let Some((fields, list)) = waiting.pop() {
+            for (name, field) in &fields.0 {
+                if list {
+                    all.insert(name.as_str());
+                }
+                match field {
+                    Field::List(inner) => waiting.push((inner, true)),
+                    Field::Record(inner) => waiting.push((inner, false)),
+                    Field::Text | Field::Value | Field::Picture => {}
+                }
+            }
+        }
+        all
     }
 }
 
@@ -242,12 +256,52 @@ pub(crate) struct Marks {
     pub all: Vec<Mark>,
     pub problems: Vec<Problem>,
     /// By each problem, the number of the mark it is about or stands before.
-    pub at: Vec<u32>,
+    at: Vec<u32>,
+    /// The problems again, while they are gathered.
+    known: HashSet<Problem>,
+    /// Those with nothing but space between them and the next in the same text.
+    touching: HashSet<u32>,
+    /// Bytes what the cells of a file share may still take when each gets its own, and whether that was not enough.
+    pub left: usize,
+    pub full: bool,
 }
 
 impl Marks {
+    /// None yet.
+    pub fn new(options: &super::TemplateOptions) -> Self {
+        Self {
+            words: options.words.clone(),
+            left: usize::try_from(options.unpacked).unwrap_or(usize::MAX),
+            ..Self::default()
+        }
+    }
+
+    /// Takes the marks of a text, which are at these places in it; gives the numbers of those that are marks.
+    pub fn take(
+        &mut self,
+        text: &str,
+        place: &dyn Fn() -> Place,
+    ) -> Vec<(std::ops::Range<usize>, u32)> {
+        let mut all: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
+        for spot in mark::find(text, &self.words) {
+            let shown = text.get(spot.at.clone()).unwrap_or_default();
+            let Some(id) = self.add(spot.said, shown, place()) else {
+                continue;
+            };
+            if let Some((before, last)) = all.last()
+                && text
+                    .get(before.end..spot.at.start)
+                    .is_some_and(|t| t.trim().is_empty())
+            {
+                self.touching.insert(*last);
+            }
+            all.push((spot.at, id));
+        }
+        all
+    }
+
     /// Its number; none where it is a problem.
-    pub fn add(&mut self, said: Option<Said>, shown: &str, place: Place) -> Option<u32> {
+    fn add(&mut self, said: Option<Said>, shown: &str, place: Place) -> Option<u32> {
         let Some(said) = said else {
             self.problem(Fault::Unfinished, shown, place);
             return None;
@@ -276,7 +330,7 @@ impl Marks {
             place,
         };
         // Word keeps text boxes twice, and a change in every run it touched.
-        if !self.problems.contains(&problem) {
+        if self.known.insert(problem.clone()) {
             self.problems.push(problem);
             self.at.push(at);
         }
@@ -284,6 +338,7 @@ impl Marks {
 
     /// Puts the problems in the order in which they stand in the file.
     pub fn in_order(&mut self) {
+        self.known = HashSet::new();
         let at = std::mem::take(&mut self.at);
         let mut all: Vec<_> = at
             .into_iter()
@@ -327,45 +382,62 @@ impl Marks {
         }
     }
 
-    /// Finds the two marks of every section among those from `first` on, inner sections first.
+    /// Finds the two marks of every section among those from `first` on, inner sections first. What is deeper than may be is a problem and no
+    /// section: everything that goes through sections calls itself for each level.
     pub fn pair(&mut self, first: usize) -> Vec<(u32, u32)> {
         let mut pairs = Vec::new();
-        let mut open: Vec<u32> = Vec::new();
-        for n in first as u32..self.all.len() as u32 {
-            let up = open.last().copied();
-            let Some(mark) = self.all.get_mut(n as usize) else {
-                continue;
-            };
-            mark.up = up;
+        let mut faults = Vec::new();
+        let mut ups = Vec::with_capacity(self.all.len().saturating_sub(first));
+        // The sections that are open, and where in there those of each name are.
+        let mut open: Vec<(u32, &[String])> = Vec::new();
+        let mut named: HashMap<&[String], Vec<usize>> = HashMap::new();
+        for (n, mark) in (0..).zip(&self.all).skip(first) {
+            let around = open.get(..DEEPEST).unwrap_or(&open);
+            ups.push(around.last().map(|(o, _)| *o));
+            let path = mark.path.as_slice();
             if mark.act.opens() {
-                open.push(n);
+                named.entry(path).or_default().push(open.len());
+                open.push((n, path));
                 if open.len() == DEEPEST + 1 {
-                    self.wrong(Fault::TooDeep, n);
+                    faults.push((Fault::TooDeep, n));
                 }
             } else if mark.act == Act::End {
-                let path = mark.path.clone();
-                let same = |o: &u32| self.get(*o).is_some_and(|m| m.path == path);
-                let Some(at) = open.iter().rposition(same) else {
-                    self.wrong(Fault::NotOpened, n);
+                let Some(at) = named.get(path).and_then(|all| all.last()).copied() else {
+                    faults.push((Fault::NotOpened, n));
                     continue;
                 };
-                for lost in open.split_off(at + 1) {
-                    self.wrong(Fault::NotClosed, lost);
-                }
-                if let Some(from) = open.pop() {
-                    pairs.push((from, n));
+                for (deep, (from, name)) in (at..).zip(open.split_off(at)) {
+                    named.get_mut(name).map(Vec::pop);
+                    if deep > at {
+                        faults.push((Fault::NotClosed, from));
+                    } else if from + 1 == n
+                        && self.touching.contains(&from)
+                        && self.act(from) == Some(Act::Each)
+                    {
+                        // Whoever writes this means the row it stands in.
+                        faults.push((Fault::Crossed, from));
+                    } else if deep < DEEPEST {
+                        pairs.push((from, n));
+                    }
                 }
             }
         }
-        for lost in open {
-            self.wrong(Fault::NotClosed, lost);
+        faults.extend(open.iter().map(|(lost, _)| (Fault::NotClosed, *lost)));
+        for (mark, up) in self.all.iter_mut().skip(first).zip(ups) {
+            mark.up = up;
+        }
+        for (fault, n) in faults {
+            self.wrong(fault, n);
         }
         pairs
     }
 
     /// The fields that are asked for, each once, in order.
     pub fn asked(&self) -> Vec<Asked> {
-        let mut all: Vec<Asked> = Vec::new();
+        let mut all: Vec<(Asked, usize)> = Vec::new();
+        let mut lists: HashMap<Vec<String>, usize> = HashMap::new();
+        let mut around: HashMap<Option<u32>, usize> = HashMap::new();
+        let mut known: HashMap<(usize, String), Vec<usize>> = HashMap::new();
         for mark in &self.all {
             let mut path = mark.path.as_slice();
             let sort = match mark.act {
@@ -383,31 +455,68 @@ impl Marks {
                     _ => Sort::Text,
                 },
             };
-            let mut within = Vec::new();
-            let mut up = mark.up;
-            while let Some(around) = up.and_then(|n| self.get(n)) {
-                if around.act == Act::Each {
-                    within.insert(0, around.path.join("."));
+            // The marks of a section are all in the same lists.
+            let lists = match around.get(&mark.up) {
+                Some(n) => *n,
+                None => {
+                    let within = self.lists(mark.up);
+                    let next = lists.len();
+                    let n = *lists.entry(within).or_insert(next);
+                    around.insert(mark.up, n);
+                    n
                 }
-                up = around.up;
-            }
-            let name = path.join(".");
-            let same = |a: &&mut Asked| {
-                // A text is also what a value has, and whether there is anything can be said of all.
-                let one = a.sort.min(sort) == Sort::Flag || a.sort.max(sort) <= Sort::Value;
-                a.name == name && a.within == within && (one || a.sort == sort)
             };
-            match all.iter_mut().find(same) {
-                Some(asked) => asked.sort = asked.sort.max(sort),
-                None => all.push(Asked { name, sort, within }),
+            let name = path.join(".");
+            let same = |n: &&usize| {
+                // A text is also what a value has, and whether there is anything can be said of all.
+                all.get(**n).is_some_and(|a: &(Asked, usize)| {
+                    let (least, most) = (a.0.sort.min(sort), a.0.sort.max(sort));
+                    least == Sort::Flag || most <= Sort::Value || a.0.sort == sort
+                })
+            };
+            let known = known.entry((lists, name.clone())).or_default();
+            if let Some(n) = known.iter().find(same).copied() {
+                if let Some((asked, _)) = all.get_mut(n) {
+                    asked.sort = asked.sort.max(sort);
+                }
+                continue;
+            }
+            known.push(all.len());
+            let within = Vec::new();
+            all.push((Asked { name, sort, within }, lists));
+        }
+        let mut names = vec![Vec::new(); lists.len()];
+        for (within, n) in lists {
+            if let Some(to) = names.get_mut(n) {
+                *to = within;
             }
         }
+        all.into_iter()
+            .map(|(asked, lists)| Asked {
+                within: names.get(lists).cloned().unwrap_or_default(),
+                ..asked
+            })
+            .collect()
+    }
+
+    /// The names of the lists around a section and its own, the outermost first.
+    fn lists(&self, section: Option<u32>) -> Vec<String> {
+        let mut all = Vec::new();
+        let mut up = section;
+        while let Some(around) = up.and_then(|n| self.get(n)) {
+            if around.act == Act::Each {
+                all.push(around.path.join("."));
+            }
+            up = around.up;
+        }
+        all.reverse();
         all
     }
 
     /// What is wrong with the marks if these are the fields.
     pub fn check(&self, fields: &Fields) -> Vec<Problem> {
         let mut problems = Vec::new();
+        let listed = fields.listed();
         let mut lists: Vec<Option<&Fields>> = vec![None; self.all.len()];
         for (n, mark) in self.all.iter().enumerate() {
             if mark.act == Act::End {
@@ -420,7 +529,7 @@ impl Marks {
                 around.extend(lists.get(at as usize).copied().flatten());
                 up = self.get(at).and_then(|m| m.up);
             }
-            match self.sort(mark, fields, &around) {
+            match self.sort(mark, fields, &listed, &around) {
                 Ok(list) => {
                     if let Some(to) = lists.get_mut(n) {
                         *to = list;
@@ -441,10 +550,11 @@ impl Marks {
         &self,
         mark: &Mark,
         fields: &'f Fields,
+        listed: &HashSet<&str>,
         around: &[&'f Fields],
     ) -> Result<Option<&'f Fields>, Fault> {
         let missing = |name: &str| {
-            if fields.deep(name) {
+            if listed.contains(name) {
                 Fault::Outside
             } else {
                 Fault::Unknown

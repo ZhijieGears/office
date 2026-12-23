@@ -1,11 +1,15 @@
 //! What is changed in a workbook that is there already: its looks, its values, what it says of itself.
 
 use std::collections::HashMap;
+#[cfg(feature = "edit")]
+use std::collections::hash_map::Entry;
 use std::io::Write;
 
 use crate::date::{self, Shows};
 use crate::error::Wrong;
 use crate::number;
+#[cfg(feature = "edit")]
+use crate::tree::Span;
 use crate::tree::{Tree, What};
 use crate::write::Value;
 use crate::xml;
@@ -13,50 +17,48 @@ use crate::xml;
 /// The looks a workbook has, to which others are added.
 #[derive(Debug)]
 pub(crate) struct Styles {
-    pub tree: Tree,
+    tree: Tree,
     cells: u32,
     looks: Vec<u32>,
+    /// How many of them were there before.
+    old: usize,
     own: HashMap<u32, Shows>,
     added: HashMap<u32, u32>,
-    /// Looks made of another and what is to be different.
     #[cfg(feature = "edit")]
-    styled: HashMap<(u32, crate::Style), u32>,
-    /// How much was put behind the elements of each list.
-    #[cfg(feature = "edit")]
-    lists: HashMap<u32, u32>,
-    #[cfg(feature = "edit")]
-    next_format: Option<u32>,
+    more: More,
 }
 
 impl Styles {
     pub fn new(bytes: Vec<u8>) -> Option<Self> {
-        let tree = Tree::parse(bytes)?;
+        let tree = Tree::own(bytes)?;
         let root = tree.root();
-        let own = tree
-            .child(root, b"numFmts")
-            .map(|all| {
-                tree.elements(all)
-                    .filter_map(|f| {
-                        let t = tree.tag(f);
-                        Some((t.number(b"numFmtId")?, date::shows(&t.text(b"formatCode")?)))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut own = HashMap::new();
+        #[cfg(feature = "edit")]
+        let mut more = More::default();
+        if let Some(formats) = tree.child(root, b"numFmts") {
+            for format in tree.elements(formats) {
+                let t = tree.tag(format);
+                if let (Some(n), Some(code)) = (t.number(b"numFmtId"), t.text(b"formatCode")) {
+                    own.insert(n, date::shows(&code));
+                    #[cfg(feature = "edit")]
+                    {
+                        more.formats.entry(code).or_insert(n);
+                        more.highest = more.highest.max(n);
+                    }
+                }
+            }
+        }
         let cells = tree.child(root, b"cellXfs")?;
-        let looks = tree.elements(cells).collect();
+        let looks: Vec<u32> = tree.elements(cells).collect();
         Some(Self {
             tree,
             cells,
+            old: looks.len(),
             looks,
             own,
             added: HashMap::new(),
             #[cfg(feature = "edit")]
-            styled: HashMap::new(),
-            #[cfg(feature = "edit")]
-            lists: HashMap::new(),
-            #[cfg(feature = "edit")]
-            next_format: None,
+            more,
         })
     }
 
@@ -66,52 +68,51 @@ impl Styles {
             .unwrap_or(0)
     }
 
+    /// Puts a look behind the others and gives its number.
+    fn push(&mut self, look: u32) -> u32 {
+        self.tree.append(self.cells, look);
+        self.looks.push(look);
+        self.looks.len() as u32 - 1
+    }
+
     /// The first of four looks like this one, that show a day, a day with a time, a time, and hours; none where it shows days itself.
     pub fn dated(&mut self, style: u32) -> Option<u32> {
         let format = self.format(style);
-        let shows = self
-            .own
-            .get(&format)
-            .copied()
-            .unwrap_or_else(|| date::builtin(format).1);
+        let shows = self.own.get(&format).copied();
+        let shows = shows.unwrap_or_else(|| date::builtin(format).1);
         if shows != Shows::Number {
             return None;
         }
         if let Some(first) = self.added.get(&style) {
             return Some(*first);
         }
-        let look = *self.looks.get(style as usize)?;
+        // A cell may name a look that is not there, whose number one of these would get.
+        let old = self.looks.get(..self.old)?;
+        let look = *old.get(style as usize)?;
         let first = self.looks.len() as u32;
         for format in ["14", "22", "21", "46"] {
-            let What::Element(open, close) = self.tree.what(look) else {
-                return None;
-            };
-            let kids = self.tree.kids(look).to_vec();
-            let new = self
-                .tree
-                .node(self.cells, What::Element(open, close), Vec::new());
-            // The same kids stand below both.
-            if let Some(node) = self.tree.nodes.get_mut(new as usize) {
-                node.kids = kids;
-            }
+            let new = self.tree.copy(look);
             self.tree.set(new, "numFmtId", format);
             self.tree.set(new, "applyNumberFormat", "1");
-            if let Some(cells) = self.tree.nodes.get_mut(self.cells as usize) {
-                cells.kids.push(new);
-            }
-            self.looks.push(new);
+            self.push(new);
         }
-        self.tree.set(self.cells, "count", &(first + 4).to_string());
         self.added.insert(style, first);
         Some(first)
     }
 
     pub fn changed(&self) -> bool {
+        self.looks.len() > self.old
+    }
+
+    /// The part as it is with what was added.
+    pub fn written(mut self) -> Vec<u8> {
+        let count = self.looks.len().to_string();
+        self.tree.set(self.cells, "count", &count);
         #[cfg(feature = "edit")]
-        if !self.styled.is_empty() {
-            return true;
+        for list in std::mem::take(&mut self.more.lists).into_values() {
+            self.tree.set(list.id, "count", &list.count.to_string());
         }
-        !self.added.is_empty()
+        self.tree.written()
     }
 
     /// The look for a value of a sort, `dated` being which of the four that show days and times.
@@ -159,20 +160,18 @@ pub(crate) fn typed(value: &Value<'_>, from_1904: bool, out: &mut Vec<u8>) -> Op
                 return Some(Typed::Bad(Wrong::Number));
             }
             out.extend_from_slice(s.as_bytes());
-            return (number::weight(s) <= 15).then_some(Typed::Number);
+            return number::fits(s).then_some(Typed::Number);
         }
         Value::Int(n) => {
-            let text = n.to_string();
-            out.extend_from_slice(text.as_bytes());
-            return (number::weight(&text) <= 15).then_some(Typed::Number);
+            number::int(*n, out);
+            return number::fits_whole(*n).then_some(Typed::Number);
         }
         Value::Money(amount, currency) => {
             let Some(decimals) = number::decimals(currency) else {
                 return Some(Typed::Bad(Wrong::Currency));
             };
             number::scaled(*amount, decimals, out);
-            let long = std::str::from_utf8(out).map_or(0, number::weight);
-            return (long <= 15).then_some(Typed::Number);
+            return number::fits_whole(*amount).then_some(Typed::Number);
         }
         Value::Bool(yes) => {
             out.push(if *yes { b'1' } else { b'0' });
@@ -224,13 +223,46 @@ const FONT: [&[u8]; 15] = [
     b"scheme",
 ];
 
+/// What is known of a workbook's looks to make others of them.
+#[cfg(feature = "edit")]
+#[derive(Debug, Default)]
+struct More {
+    /// Looks made of another and what is to be different.
+    styled: HashMap<(u32, crate::Style), u32>,
+    /// Fonts, fills, borders and formats, by the names of their lists.
+    lists: HashMap<&'static str, List>,
+    /// The formats there are, by what they say, and the highest number of one.
+    formats: HashMap<String, u32>,
+    highest: u32,
+}
+
+/// A list looks are put together from.
+#[cfg(feature = "edit")]
+#[derive(Debug)]
+struct List {
+    id: u32,
+    old: Vec<u32>,
+    count: u32,
+    /// What has to stay behind all others; 0 if there is nothing.
+    end: u32,
+    /// What was put into it.
+    new: HashMap<Vec<u8>, u32>,
+}
+
+/// More looks a workbook cannot have.
+#[cfg(feature = "edit")]
+const LOOKS: usize = 64_000;
+
 #[cfg(feature = "edit")]
 impl Styles {
     /// A look like another but for what `style` says.
     pub fn styled(&mut self, base: u32, style: &crate::Style) -> Option<u32> {
         let key = (base, style.clone());
-        if let Some(n) = self.styled.get(&key) {
+        if let Some(n) = self.more.styled.get(&key) {
             return Some(*n);
+        }
+        if self.looks.len() >= LOOKS {
+            return None;
         }
         let look = *self.looks.get(base as usize)?;
         let root = self.tree.root();
@@ -239,21 +271,18 @@ impl Styles {
             let name = name.strip_suffix(b"styleSheet").unwrap_or_default();
             String::from_utf8_lossy(name).into_owned()
         };
-        let id = |tree: &Tree, name: &[u8]| tree.tag(look).number(name).unwrap_or(0);
         let mut says: Vec<(&str, &str, u32)> = Vec::new();
         let color = |rgb: u32| format!("rgb=\"FF{:06X}\"", rgb & 0xFF_FFFF);
         let letters = style.bold || style.italic || style.strike || style.underline;
         if letters || style.size.is_some() || style.color.is_some() {
-            let fonts = self.tree.child(root, b"fonts")?;
-            let before = id(&self.tree, b"fontId") as usize;
+            let before = self.tree.tag(look).number(b"fontId").unwrap_or(0) as usize;
+            let font = self.list("fonts")?.old.get(before).copied();
             let mut parts: Vec<(usize, Vec<u8>)> = Vec::new();
-            if let Some(font) = self.tree.elements(fonts).nth(before) {
-                for kid in self.tree.elements(font) {
-                    let at = FONT.iter().position(|n| *n == self.tree.local(kid));
-                    let mut bytes = Vec::new();
-                    self.tree.write(kid, &mut bytes);
-                    parts.push((at.unwrap_or(FONT.len()), bytes));
-                }
+            for kid in font.into_iter().flat_map(|f| self.tree.elements(f)) {
+                let at = FONT.iter().position(|n| *n == self.tree.local(kid));
+                let mut bytes = Vec::new();
+                self.tree.write(kid, &mut bytes);
+                parts.push((at.unwrap_or(FONT.len()), bytes));
             }
             let mut put = |name: &[u8], more: String| {
                 let at = FONT.iter().position(|n| *n == name).unwrap_or(0);
@@ -279,20 +308,18 @@ impl Styles {
             }
             parts.sort_by_key(|(at, _)| *at);
             let inside: Vec<u8> = parts.into_iter().flat_map(|(_, b)| b).collect();
-            let n = self.listed(fonts, &format!("{prefix}font"), &inside);
+            let n = self.listed("fonts", &format!("{prefix}font"), &inside)?;
             says.push(("fontId", "applyFont", n));
         }
         if let Some(rgb) = style.fill {
-            let fills = self.tree.child(root, b"fills")?;
             let inside = format!(
                 "<{prefix}patternFill patternType=\"solid\"><{prefix}fgColor {}/><{prefix}bgColor indexed=\"64\"/></{prefix}patternFill>",
                 color(rgb)
             );
-            let n = self.listed(fills, &format!("{prefix}fill"), inside.as_bytes());
+            let n = self.listed("fills", &format!("{prefix}fill"), inside.as_bytes())?;
             says.push(("fillId", "applyFill", n));
         }
         if let Some(lines) = style.border {
-            let borders = self.tree.child(root, b"borders")?;
             let around = lines == crate::Border::Around;
             let side = |name: &str, line: bool| {
                 if line {
@@ -311,14 +338,14 @@ impl Styles {
                 side("diagonal", false),
             ]
             .concat();
-            let n = self.listed(borders, &format!("{prefix}border"), inside.as_bytes());
+            let n = self.listed("borders", &format!("{prefix}border"), inside.as_bytes())?;
             says.push(("borderId", "applyBorder", n));
         }
         if let Some(format) = &style.format {
-            let n = self.numbered(root, &prefix, format);
+            let n = self.numbered(root, &prefix, format)?;
             says.push(("numFmtId", "applyNumberFormat", n));
         }
-        let new = self.copied(look)?;
+        let new = self.tree.copy(look);
         for (name, applies, n) in says {
             self.tree.set(new, name, &n.to_string());
             self.tree.set(new, applies, "1");
@@ -326,139 +353,85 @@ impl Styles {
         if style.align.is_some() || style.wrap || style.middle {
             self.aligned(new, &prefix, style);
         }
-        let n = self.looks.len() as u32;
-        self.looks.push(new);
-        self.tree.set(self.cells, "count", &(n + 1).to_string());
-        self.styled.insert(key, n);
+        let n = self.push(new);
+        self.more.styled.insert(key, n);
         Some(n)
     }
 
-    /// Puts something at the end of a list and gives its number in it.
-    fn listed(&mut self, list: u32, name: &str, inside: &[u8]) -> u32 {
-        let n = self.tree.elements(list).count() as u32;
-        // What was put there before stands as bytes, not as elements.
-        let more = self.lists.entry(list).or_insert(0);
-        let n = n + *more;
-        *more += 1;
-        let bytes = [
-            format!("<{name}>").as_bytes(),
-            inside,
-            format!("</{name}>").as_bytes(),
-        ]
-        .concat();
-        self.tree.insert(list, &bytes, &[b"extLst"]);
-        self.tree.set(list, "count", &(n + 1).to_string());
-        n
+    fn list(&mut self, name: &'static str) -> Option<&mut List> {
+        let place = match self.more.lists.entry(name) {
+            Entry::Occupied(known) => return Some(known.into_mut()),
+            Entry::Vacant(place) => place,
+        };
+        let id = self.tree.child(self.tree.root(), name.as_bytes())?;
+        let end = self.tree.child(id, b"extLst").unwrap_or(0);
+        let old: Vec<u32> = self.tree.elements(id).filter(|k| *k != end).collect();
+        Some(place.insert(List {
+            id,
+            count: old.len() as u32,
+            old,
+            end,
+            new: HashMap::new(),
+        }))
+    }
+
+    /// Puts something into a list, once for all that is the same, and gives its number in it.
+    fn listed(&mut self, list: &'static str, name: &str, inside: &[u8]) -> Option<u32> {
+        let list = self.list(list)?;
+        if let Some(n) = list.new.get(inside) {
+            return Some(*n);
+        }
+        let n = list.count;
+        list.count += 1;
+        list.new.insert(inside.to_vec(), n);
+        let (id, end) = (list.id, list.end);
+        let begin = format!("<{name}>");
+        let bytes = [begin.as_bytes(), inside, b"</", name.as_bytes(), b">"].concat();
+        self.tree.insert(id, &bytes, end);
+        Some(n)
     }
 
     /// The number of a format, of a new one if it is not there.
-    fn numbered(&mut self, root: u32, prefix: &str, format: &str) -> u32 {
+    fn numbered(&mut self, root: u32, prefix: &str, format: &str) -> Option<u32> {
         if format == "@" {
-            return 49;
+            return Some(49);
         }
-        let list = self.tree.child(root, b"numFmts");
-        let list = list.unwrap_or_else(|| {
-            let kids = self.tree.kids(root).to_vec();
-            let open = self
-                .tree
-                .add(format!("<{prefix}numFmts count=\"0\">").as_bytes());
+        if let Some(n) = self.more.formats.get(format) {
+            return Some(*n);
+        }
+        if self.tree.child(root, b"numFmts").is_none() {
+            let open = format!("<{prefix}numFmts count=\"0\">");
+            let open = self.tree.add(open.as_bytes());
             let close = self.tree.add(format!("</{prefix}numFmts>").as_bytes());
-            let new = self.tree.node(root, What::Element(open, close), Vec::new());
-            self.tree.set_kids(root, [&[new], kids.as_slice()].concat());
-            new
-        });
-        let known = |tree: &Tree| {
-            let mut all = tree.elements(list);
-            all.find(|f| tree.tag(*f).text(b"formatCode").as_deref() == Some(format))
-                .and_then(|f| tree.tag(f).number(b"numFmtId"))
-        };
-        if let Some(n) = known(&self.tree) {
-            return n;
+            let new = self.tree.node(root, What::Element(open, close));
+            let first = self.tree.elements(root).next().unwrap_or(0);
+            self.tree.put(root, new, first);
         }
-        let n = self.next_format.unwrap_or_else(|| {
-            let ids = self.own.keys().copied().max().unwrap_or(0);
-            ids.max(163) + 1
-        });
-        self.next_format = Some(n + 1);
+        // Smaller ones are those every workbook has.
+        let n = self.more.highest.max(163) + 1;
         let mut line = format!("<{prefix}numFmt numFmtId=\"{n}\" formatCode=\"").into_bytes();
         xml::escape(format, &mut line);
         line.extend_from_slice(b"\"/>");
-        self.tree.insert(list, &line, &[]);
-        let more = self.lists.entry(list).or_insert(0);
-        *more += 1;
-        let count = self.tree.elements(list).count() as u32 + *more;
-        self.tree.set(list, "count", &count.to_string());
+        let list = self.list("numFmts")?;
+        list.count += 1;
+        let (id, end) = (list.id, list.end);
+        self.tree.insert(id, &line, end);
         self.own.insert(n, date::shows(format));
-        n
-    }
-
-    /// A copy of a look at the end of all.
-    fn copied(&mut self, look: u32) -> Option<u32> {
-        let mut bytes = Vec::new();
-        self.tree.write(look, &mut bytes);
-        // Read again, so that it can be changed on its own.
-        let small = Tree::parse(bytes)?;
-        let top = small.root();
-        let What::Element(open, close) = small.what(top) else {
-            return None;
-        };
-        let (open, close) = (
-            open.of(&small.bytes).to_vec(),
-            close.of(&small.bytes).to_vec(),
-        );
-        let mut inside = Vec::new();
-        for kid in small.kids(top) {
-            let mut bytes = Vec::new();
-            small.write(*kid, &mut bytes);
-            inside.push((small.local(*kid).to_vec(), bytes));
-        }
-        let open = self.tree.add(&open);
-        let close = if close.is_empty() {
-            crate::tree::Span::default()
-        } else {
-            self.tree.add(&close)
-        };
-        let new = self
-            .tree
-            .node(self.cells, What::Element(open, close), Vec::new());
-        for (name, bytes) in inside {
-            // What says where letters stand is found again by its tag.
-            if name == b"alignment" {
-                let span = self.tree.add(&bytes);
-                let kid = self.tree.node(
-                    new,
-                    What::Element(span, crate::tree::Span::default()),
-                    Vec::new(),
-                );
-                self.push_kid(new, kid);
-            } else {
-                self.tree.insert(new, &bytes, &[]);
-            }
-        }
-        self.push_kid(self.cells, new);
-        Some(new)
-    }
-
-    fn push_kid(&mut self, up: u32, kid: u32) {
-        if let Some(node) = self.tree.nodes.get_mut(up as usize) {
-            node.kids.push(kid);
-        }
+        self.more.formats.insert(format.to_owned(), n);
+        self.more.highest = n;
+        Some(n)
     }
 
     fn aligned(&mut self, look: u32, prefix: &str, style: &crate::Style) {
         self.tree.set(look, "applyAlignment", "1");
         let id = self.tree.child(look, b"alignment").unwrap_or_else(|| {
-            let kids = self.tree.kids(look).to_vec();
             // Makes room, if there was nothing in it.
-            let nothing = self.tree.insert(look, b"", &[]);
+            let nothing = self.tree.insert(look, b"", 0);
             self.tree.remove(nothing);
             let span = self.tree.add(format!("<{prefix}alignment/>").as_bytes());
-            let new = self.tree.node(
-                look,
-                What::Element(span, crate::tree::Span::default()),
-                Vec::new(),
-            );
-            self.tree.set_kids(look, [&[new], kids.as_slice()].concat());
+            let new = self.tree.node(look, What::Element(span, Span::default()));
+            let first = self.tree.kids(look).next().unwrap_or(0);
+            self.tree.put(look, new, first);
             new
         });
         if let Some(align) = style.align {
@@ -488,9 +461,8 @@ pub(crate) fn reckon(tree: &mut Tree) {
     let name = tree.tag(root).name().to_vec();
     let prefix = name.strip_suffix(b"workbook").unwrap_or_default().to_vec();
     let span = tree.add(&[b"<", prefix.as_slice(), b"calcPr fullCalcOnLoad=\"1\"/>"].concat());
-    let new = tree.node(root, What::Bytes(span), Vec::new());
-    let mut kids = tree.kids(root).to_vec();
-    let before = |k: &u32| {
+    let new = tree.node(root, What::Bytes(span));
+    let behind = |k: &u32| {
         matches!(
             tree.local(*k),
             b"oleSize"
@@ -504,27 +476,23 @@ pub(crate) fn reckon(tree: &mut Tree) {
                 | b"extLst"
         )
     };
-    let at = kids.iter().position(before).unwrap_or(kids.len());
-    kids.insert(at, new);
-    tree.set_kids(root, kids);
+    let next = tree.elements(root).find(behind);
+    tree.put(root, new, next.unwrap_or(0));
 }
 
 /// The sheets of a workbook with the number of their relation, and whether it counts from 1904.
-pub(crate) fn names(tree: &Tree) -> (Vec<(String, String)>, bool) {
+pub(crate) fn names(tree: &Tree) -> Option<(Vec<(String, String)>, bool)> {
     let root = tree.root();
-    let sheets = tree.child(root, b"sheets").map_or_else(Vec::new, |all| {
-        tree.elements(all)
-            .filter_map(|s| {
-                let t = tree.tag(s);
-                let id = t.attributes().find(|(n, _)| n.ends_with(b":id"))?.1;
-                let mut text = String::new();
-                xml::unescape(id, &mut text).then_some((t.text(b"name")?, text))
-            })
-            .collect()
-    });
+    let mut sheets = Vec::new();
+    for sheet in tree
+        .child(root, b"sheets")
+        .into_iter()
+        .flat_map(|all| tree.elements(all))
+    {
+        let tag = tree.tag(sheet);
+        sheets.push((tag.text(b"name")?, tag.text(b"id")?));
+    }
     let props = tree.child(root, b"workbookPr");
-    (
-        sheets,
-        props.is_some_and(|p| tree.tag(p).yes(b"date1904", false)),
-    )
+    let from_1904 = props.is_some_and(|p| tree.tag(p).yes(b"date1904", false));
+    Some((sheets, from_1904))
 }

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256, Sha384, Sha512};
 
 use crate::compound::{self, Compound};
 use crate::error::{Error, Limit};
-use crate::kind::{Kind, kind};
+use crate::kind::{self, Kind};
 use crate::tree::Tree;
 use crate::xml::Tag;
 
@@ -34,9 +34,9 @@ const PIECE: usize = 4096;
 pub fn unlock(file: &[u8], password: &str) -> Result<Vec<u8>, Error> {
     let mut cursor = Cursor::new(file);
     let found = if file.starts_with(&compound::MARK) {
-        kind(&mut cursor)?
+        kind::of(&mut cursor)?
     } else {
-        kind(Cursor::new(file)).unwrap_or(Kind::Other)
+        kind::of(&mut cursor).unwrap_or(Kind::Other)
     };
     if found != Kind::Locked || !file.starts_with(&compound::MARK) {
         return Err(Error::WrongKind(found));
@@ -56,7 +56,7 @@ pub fn unlock(file: &[u8], password: &str) -> Result<Vec<u8>, Error> {
         return Err(Error::damaged(PACKAGE));
     }
     let mut out = match (u16_at(&info, 0), u16_at(&info, 2)) {
-        (4, 4) => agile(info.get(8..).unwrap_or_default(), body, password)?,
+        (4, 4) => agile(info.get(8..).unwrap_or_default(), &package, body, password)?,
         (2..=4, 2) => standard(&info, body, password)?,
         _ => return Err(Error::damaged(INFO)),
     };
@@ -68,7 +68,7 @@ pub fn unlock(file: &[u8], password: &str) -> Result<Vec<u8>, Error> {
 ///
 /// `random` are bytes from a good source, new for each file: whoever knows them opens the file without the password.
 pub fn lock(file: &[u8], password: &str, random: &[u8; 144]) -> Result<Vec<u8>, Error> {
-    let found = kind(Cursor::new(file))?;
+    let found = kind::of(&mut Cursor::new(file))?;
     let office = found.media_type().contains("officedocument") || found.has_macros();
     if !office || matches!(found, Kind::Locked) {
         return Err(Error::WrongKind(found));
@@ -108,7 +108,7 @@ pub fn lock(file: &[u8], password: &str, random: &[u8; 144]) -> Result<Vec<u8>, 
          <p:encryptedKey spinCount=\"{TURNS}\" {way} saltValue=\"{}\" encryptedVerifierHashInput=\"{}\" encryptedVerifierHashValue=\"{}\" encryptedKeyValue=\"{}\"/></keyEncryptor></keyEncryptors></encryption>",
         BASE64_STANDARD.encode(data_salt),
         seal(WHOLE_KEY, whole),
-        seal(WHOLE_VALUE, &sealed(whole, &package)),
+        seal(WHOLE_VALUE, &hash.sealed(whole, &package)),
         BASE64_STANDARD.encode(salt),
         close(INPUT, input)?,
         close(VALUE, &hash.of(&[input]))?,
@@ -117,19 +117,6 @@ pub fn lock(file: &[u8], password: &str, random: &[u8; 144]) -> Result<Vec<u8>, 
     let mut info = vec![4, 0, 4, 0, 0x40, 0, 0, 0];
     info.extend_from_slice(xml.as_bytes());
     Ok(compound::locked(&info, &package))
-}
-
-/// HMAC with SHA-512 (RFC 2104).
-fn sealed(key: &[u8], bytes: &[u8]) -> Vec<u8> {
-    let mixed = |with: u8| {
-        let mut block = [with; 128];
-        for (b, x) in block.iter_mut().zip(key) {
-            *b ^= x;
-        }
-        block
-    };
-    let inner = Hash::Sha512.of(&[&mixed(0x36), bytes]);
-    Hash::Sha512.of(&[&mixed(0x5C), &inner])
 }
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
@@ -164,6 +151,35 @@ impl Hash {
             Self::Sha256 => all::<Sha256>(parts),
             Self::Sha384 => all::<Sha384>(parts),
             Self::Sha512 => all::<Sha512>(parts),
+        }
+    }
+
+    /// HMAC (RFC 2104).
+    fn sealed(self, key: &[u8], bytes: &[u8]) -> Vec<u8> {
+        let size = match self {
+            Self::Sha1 | Self::Sha256 => 64,
+            Self::Sha384 | Self::Sha512 => 128,
+        };
+        let long = (key.len() > size).then(|| self.of(&[key]));
+        let key = long.as_deref().unwrap_or(key);
+        let mixed = |with: u8| {
+            let mut block = vec![with; size];
+            for (b, x) in block.iter_mut().zip(key) {
+                *b ^= x;
+            }
+            block
+        };
+        let inner = self.of(&[&mixed(0x36), bytes]);
+        self.of(&[&mixed(0x5C), &inner])
+    }
+
+    /// How many bytes it gives.
+    fn size(self) -> usize {
+        match self {
+            Self::Sha1 => 20,
+            Self::Sha256 => 32,
+            Self::Sha384 => 48,
+            Self::Sha512 => 64,
         }
     }
 
@@ -271,7 +287,7 @@ impl Way {
 }
 
 /// Since Office 2010: described in XML.
-fn agile(info: &[u8], body: &[u8], password: &str) -> Result<Vec<u8>, Error> {
+fn agile(info: &[u8], package: &[u8], body: &[u8], password: &str) -> Result<Vec<u8>, Error> {
     let broken = || Error::damaged(INFO);
     let tree = Tree::parse(info.to_vec()).ok_or_else(broken)?;
     let find = |name: &[u8]| {
@@ -303,6 +319,21 @@ fn agile(info: &[u8], body: &[u8], password: &str) -> Result<Vec<u8>, Error> {
     let secret = open(SECRET, b"encryptedKeyValue")?;
     let secret = secret.get(..data.key).ok_or_else(broken)?;
     let cipher = Cipher::new(secret).ok_or_else(broken)?;
+    // Whoever changed the file without the password could not have changed this to fit.
+    let whole = find(b"dataIntegrity")?;
+    let open = |purpose: [u8; 8], name: &[u8]| {
+        let bytes = whole
+            .text(name)
+            .and_then(|t| BASE64_STANDARD.decode(t).ok());
+        let first = sized(data.hash.of(&[&data.salt, &purpose]), 16);
+        let mut bytes = cipher.open(&bytes.ok_or_else(broken)?, Some(&first));
+        bytes.truncate(data.hash.size());
+        Ok::<_, Error>(bytes)
+    };
+    let key = open(WHOLE_KEY, b"encryptedHmacKey")?;
+    if open(WHOLE_VALUE, b"encryptedHmacValue")? != data.hash.sealed(&key, package) {
+        return Err(Error::damaged(PACKAGE));
+    }
     let mut out = Vec::with_capacity(body.len());
     for (n, part) in (0_u32..).zip(body.chunks(PIECE)) {
         let first = sized(data.hash.of(&[&data.salt, &n.to_le_bytes()]), 16);

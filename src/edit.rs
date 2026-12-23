@@ -1,26 +1,27 @@
 //! A workbook that somebody made, changed in some of its cells. All else stays as it stands in the file.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
 
 use flate2::{Compress, Compression};
 
+use crate::areas::{Areas, Place};
 use crate::book::{self, Styles, Typed, typed};
 use crate::error::{Error, Limit, Wrong};
 use crate::formula::{self, Bit};
-use crate::kind::{Kind, kind};
-use crate::package::{self, Relation, TYPES, relations_of};
-use crate::read::letters as column_of;
+use crate::kind::{self, Kind};
+use crate::package::{self, Relations, TYPES, relations_of};
+use crate::read::{column as column_of, letters as begin};
 use crate::scan::Scan;
-use crate::tree::{Piece, Span, Tree, Walk, What, tag};
-use crate::write::behind::{self, Note};
-use crate::write::{HEAD, OFFICE, PACKAGE, ROWS, Style, TEXT, Value, characters, letters};
-use crate::xml::{self, digits};
+use crate::tree::{Piece, Tree, Walk, one_way, tag};
+use crate::write::behind::{self, Note, behind, is_among};
+use crate::write::{
+    HEAD, LINKS, OFFICE, PACKAGE, ROWS, Style, TEXT, Value, characters, formats, kept, leads,
+    letters,
+};
+use crate::xml::{self, Guide, Whose, digits};
 use crate::zip::{self, Directory, Packed, Stream, key};
-
-/// A row from 1 and a column from 0.
-type Place = (u32, usize);
 
 /// What is to become of a cell.
 #[derive(Debug, Default)]
@@ -46,15 +47,36 @@ struct Written {
 struct Sheet {
     name: String,
     part: String,
-    relations: Vec<Relation>,
+    relations: Relations,
+    /// Rows with the names of a table, each with the first and last of its columns.
+    heads: Vec<(Place, Place)>,
     /// Read once something in it is changed.
-    bytes: Option<Vec<u8>>,
-    /// Cells that others cover: first and last row and column.
-    merged: Vec<(Place, Place)>,
-    /// Rows with the names of a table, and the first and last of its columns.
-    heads: Vec<(u32, usize, usize)>,
+    found: Option<Found>,
     changes: BTreeMap<Place, Change>,
-    notes: Vec<Note>,
+    notes: BTreeMap<Place, String>,
+    /// Where cells lead that did not before.
+    links: BTreeMap<Place, String>,
+}
+
+/// What has to be known of a sheet before anything in it is changed.
+#[derive(Debug, Default)]
+struct Found {
+    bytes: Vec<u8>,
+    /// Cells that others cover.
+    covered: Areas,
+    /// The names of tables.
+    heads: Areas,
+    /// Cells that have one formula together.
+    arrays: Areas,
+    /// Columns with a look: the last of them by the first, and the look.
+    columns: BTreeMap<usize, (usize, u32)>,
+    links: usize,
+    /// What stands before the names of its elements.
+    prefix: String,
+    /// How many bytes are behind its rows.
+    behind: usize,
+    /// The part with the boxes of its notes, by the number of its relation.
+    boxes: Option<String>,
 }
 
 /// A workbook to be changed: `.xlsx`, `.xltx`, or either with macros, which stay.
@@ -66,8 +88,10 @@ pub struct Edit {
     directory: Directory,
     unpacked: u64,
     main: String,
-    relations: Vec<Relation>,
+    relations: Relations,
     sheets: Vec<Sheet>,
+    /// The places of the sheets by their names in small letters.
+    places: HashMap<String, usize>,
     from_1904: bool,
 }
 
@@ -75,7 +99,7 @@ impl Edit {
     /// Opens a workbook of at most so many bytes once unpacked.
     pub fn open(file: Vec<u8>, unpacked: u64) -> Result<Self, Error> {
         let mut cursor = Cursor::new(file.as_slice());
-        let found = kind(&mut cursor)?;
+        let found = kind::of(&mut cursor)?;
         if !matches!(found, Kind::Xlsx | Kind::Xlsm | Kind::Xltx | Kind::Xltm) {
             return Err(Error::WrongKind(found));
         }
@@ -86,38 +110,46 @@ impl Edit {
         let relations = package::relations(&mut scan, &directory, &main)?;
         let entry = directory.find(&main).ok_or_else(|| Error::damaged(&main))?;
         let workbook = scan.stream.whole(entry, unpacked)?;
-        let workbook = Tree::parse(workbook).ok_or_else(|| Error::damaged(&main))?;
-        let (names, from_1904) = book::names(&workbook);
+        let workbook = Tree::own(workbook).ok_or_else(|| Error::damaged(&main))?;
+        let (names, from_1904) = book::names(&workbook).ok_or_else(|| Error::damaged(&main))?;
         let mut sheets = Vec::new();
+        let mut places = HashMap::new();
+        let mut parts = HashSet::new();
         for (name, id) in names {
-            let found = relations.iter().find(|r| r.id == id);
-            let Some(found) = found.filter(|r| r.kind == "worksheet" && !r.outside) else {
+            let found = relations.get(&id);
+            let found = found.ok_or_else(|| Error::damaged(&main))?;
+            if found.kind != "worksheet" || found.outside {
                 continue;
-            };
+            }
+            // What is changed in one of them would change in the other.
+            if !parts.insert(key(&found.target)) {
+                return Err(Error::damaged(&main));
+            }
             let related = package::relations(&mut scan, &directory, &found.target)?;
             let mut heads = Vec::new();
-            for table in related.iter().filter(|r| r.kind == "table" && !r.outside) {
-                let entry = directory.find(&table.target);
-                let entry = entry.ok_or_else(|| Error::damaged(&table.target))?;
+            for table in related.of("table") {
+                let entry = directory.find(table);
+                let entry = entry.ok_or_else(|| Error::damaged(table))?;
                 let bytes = scan.stream.whole(entry, unpacked)?;
-                let tree = Tree::parse(bytes).ok_or_else(|| Error::damaged(&table.target))?;
+                let tree = Tree::own(bytes).ok_or_else(|| Error::damaged(table))?;
                 let said = tree.tag(tree.root());
                 let without = said.number(b"headerRowCount") == Some(0);
                 if let Some(((row, from), (_, to))) = said.get(b"ref").and_then(area)
                     && !without
                 {
-                    heads.push((row, from, to));
+                    heads.push(((row, from), (row, to)));
                 }
             }
+            places.entry(name.to_lowercase()).or_insert(sheets.len());
             sheets.push(Sheet {
                 name,
                 part: found.target.clone(),
                 relations: related,
-                bytes: None,
-                merged: Vec::new(),
                 heads,
+                found: None,
                 changes: BTreeMap::new(),
-                notes: Vec::new(),
+                notes: BTreeMap::new(),
+                links: BTreeMap::new(),
             });
         }
         drop(scan);
@@ -128,6 +160,7 @@ impl Edit {
             main,
             relations,
             sheets,
+            places,
             from_1904,
         })
     }
@@ -143,29 +176,31 @@ impl Edit {
         Stream::new(Cursor::new(self.file.as_slice()), self.unpacked).whole(entry, self.unpacked)
     }
 
-    fn at(&mut self, name: &str, row: u32, column: usize) -> Result<&mut Sheet, Error> {
-        let small = name.to_lowercase();
-        let n = self
-            .sheets
-            .iter()
-            .position(|s| s.name.to_lowercase() == small)
+    /// A part of XML, in UTF-8.
+    fn text(&self, part: &str) -> Result<Vec<u8>, Error> {
+        self.whole(part).map(xml::narrow)
+    }
+
+    /// The sheet of a name and what is known of it, for a cell that can be there.
+    fn at(&mut self, name: &str, (row, column): Place) -> Result<&mut Sheet, Error> {
+        let n = *self
+            .places
+            .get(&name.to_lowercase())
             .ok_or(Error::NoSheet)?;
         if row == 0 || row > ROWS || column >= 16_384 {
-            return Err(bad(row, column, Wrong::Columns));
+            return Err(bad((row, column), Wrong::Columns));
         }
-        let part = match self.sheets.get(n) {
-            Some(sheet) if sheet.bytes.is_none() => sheet.part.clone(),
-            _ => String::new(),
-        };
-        let bytes = if part.is_empty() {
-            None
-        } else {
-            Some(self.whole(&part)?)
+        let new = match self.sheets.get(n) {
+            Some(sheet) if sheet.found.is_none() => {
+                let found =
+                    one_way(self.text(&sheet.part)?).and_then(|b| Found::of(b, &sheet.heads));
+                Some(found.ok_or_else(|| Error::damaged(&sheet.part))?)
+            }
+            _ => None,
         };
         let sheet = self.sheets.get_mut(n).ok_or(Error::NoSheet)?;
-        if let Some(bytes) = bytes {
-            sheet.merged = merged(&bytes).ok_or_else(|| Error::damaged(&part))?;
-            sheet.bytes = Some(bytes);
+        if new.is_some() {
+            sheet.found = new;
         }
         Ok(sheet)
     }
@@ -181,21 +216,19 @@ impl Edit {
         value: Value<'_>,
     ) -> Result<(), Error> {
         let from_1904 = self.from_1904;
-        let sheet = self.at(sheet, row, column)?;
         let place = (row, column);
-        let wrong = |wrong| bad(row, column, wrong);
-        let covered = |((top, left), (bottom, right)): &(Place, Place)| {
-            (*top..=*bottom).contains(&row)
-                && (*left..=*right).contains(&column)
-                && (*top, *left) != place
-        };
-        if sheet.merged.iter().any(covered) {
-            return Err(wrong(Wrong::Covered));
-        }
-        let head =
-            |(r, from, to): &(u32, usize, usize)| *r == row && (*from..=*to).contains(&column);
-        if sheet.heads.iter().any(head) {
-            return Err(wrong(Wrong::Header));
+        let wrong = |wrong| bad(place, wrong);
+        let sheet = self.at(sheet, place)?;
+        if let Some(found) = &sheet.found {
+            for (areas, is) in [
+                (&found.covered, Wrong::Covered),
+                (&found.heads, Wrong::Header),
+                (&found.arrays, Wrong::Array),
+            ] {
+                if areas.has(place) {
+                    return Err(wrong(is));
+                }
+            }
         }
         let mut value = value;
         let (mut style, mut note, mut formula) = (None, None, None);
@@ -210,7 +243,7 @@ impl Edit {
                     *inner
                 }
                 Value::Formula(f, inner) => {
-                    formula = Some(f.strip_prefix('=').unwrap_or(f));
+                    formula = Some(f);
                     *inner
                 }
                 Value::Over(..) => return Err(wrong(Wrong::Covered)),
@@ -228,14 +261,22 @@ impl Edit {
                 | Value::Link(..) => break,
             };
         }
-        let written = written(value, formula, from_1904).map_err(wrong)?;
+        let written = written(&value, formula, from_1904).map_err(wrong)?;
+        if style.as_ref().is_some_and(no_format) {
+            return Err(wrong(Wrong::Format));
+        }
+        if let Some(note) = note {
+            sheet.note(place, note)?;
+        }
+        if let Value::Link(_, to) = value {
+            sheet.link(place, to)?;
+        } else {
+            sheet.links.remove(&place);
+        }
         let change = sheet.changes.entry(place).or_default();
         change.value = Some(written);
         if style.is_some() {
             change.style = style;
-        }
-        if let Some(note) = note {
-            sheet.note(place, note).map_err(wrong)?;
         }
         Ok(())
     }
@@ -249,14 +290,17 @@ impl Edit {
         style: &Style,
         note: Option<&str>,
     ) -> Result<(), Error> {
-        let sheet = self.at(sheet, row, column)?;
-        if *style != Style::default() {
-            let change = sheet.changes.entry((row, column)).or_default();
-            change.style = Some(style.clone());
+        let place = (row, column);
+        let sheet = self.at(sheet, place)?;
+        if no_format(style) {
+            return Err(bad(place, Wrong::Format));
         }
         if let Some(note) = note {
-            let wrong = |wrong| bad(row, column, wrong);
-            sheet.note((row, column), note).map_err(wrong)?;
+            sheet.note(place, note)?;
+        }
+        if *style != Style::default() {
+            let change = sheet.changes.entry(place).or_default();
+            change.style = Some(style.clone());
         }
         Ok(())
     }
@@ -265,19 +309,16 @@ impl Edit {
     pub fn save<W: Write>(&self, out: W) -> Result<W, Error> {
         let mut new = New::default();
         let mut gone: Vec<String> = Vec::new();
-        let mut types: Vec<String> = Vec::new();
-        let of = |kind: &str| {
-            let found = self.relations.iter().find(|r| r.kind == kind && !r.outside);
-            found.map(|r| r.target.clone())
-        };
+        let mut types: BTreeSet<String> = BTreeSet::new();
+        let of = |kind: &str| self.relations.first(kind).map(str::to_owned);
         let changed = self.sheets.iter().any(|s| !s.changes.is_empty());
         // Names that no part has yet.
-        let tag = self.tag();
+        let tag = package::unused(&self.directory, "edited");
         let styles_part = of("styles").filter(|p| self.directory.find(p).is_some());
         let mut styles = match &styles_part {
             Some(part) => {
-                let bytes = self.whole(part)?;
-                Tree::parse(bytes.clone()).ok_or_else(|| Error::damaged(part))?;
+                let bytes = self.text(part)?;
+                Tree::own(bytes.clone()).ok_or_else(|| Error::damaged(part))?;
                 Styles::new(bytes)
             }
             None => None,
@@ -287,28 +328,43 @@ impl Edit {
             styles = Styles::new(self.plain_looks()?);
         }
         for (n, sheet) in self.sheets.iter().enumerate() {
-            let Some(bytes) = &sheet.bytes else {
+            let Some(found) = &sheet.found else {
                 continue;
             };
-            let mut bytes = if sheet.changes.is_empty() {
-                bytes.clone()
-            } else {
-                sheet.rewrite(bytes, styles.as_mut())?
-            };
-            if !sheet.notes.is_empty() {
-                self.notes(
-                    sheet,
-                    &format!("{tag}-{n}"),
-                    &mut bytes,
-                    &mut new,
-                    &mut types,
-                )?;
+            if sheet.changes.is_empty() && sheet.notes.is_empty() {
+                continue;
             }
-            new.put(&sheet.part, bytes);
+            let mut bytes = if sheet.changes.is_empty() {
+                found.bytes.clone()
+            } else {
+                sheet.rewrite(found, self.unpacked, styles.as_mut())?
+            };
+            let tag = format!("{tag}-{n}");
+            // What is behind the rows is still as it was.
+            let rows = bytes.len() - found.behind;
+            let mut lines = sheet.linked(found, &tag, rows, &mut bytes)?;
+            if !sheet.notes.is_empty() {
+                let parts = (&mut new, &mut types, &mut lines);
+                self.notes((sheet, found, rows), &tag, &mut bytes, parts)?;
+            }
+            if !lines.is_empty() {
+                let name = relations_of(&sheet.part);
+                let before = match self.directory.find(&name) {
+                    Some(_) => Some(self.text(&name)?),
+                    None => None,
+                };
+                let empty = || {
+                    format!(
+                        "{HEAD}<Relationships xmlns=\"{PACKAGE}/relationships\"></Relationships>"
+                    )
+                };
+                new.put(&name, package::add(before.as_deref(), &lines, empty))?;
+            }
+            new.put(&sheet.part, bytes)?;
         }
-        let mut listed = self.whole(TYPES)?;
+        let mut listed = self.text(TYPES)?;
         let relations_part = relations_of(&self.main);
-        let mut relations = self.whole(&relations_part)?;
+        let mut relations = self.text(&relations_part)?;
         if let Some(styles) = styles.filter(Styles::changed) {
             let part = styles_part.unwrap_or_else(|| {
                 // Some programs look for it by this name only.
@@ -318,22 +374,22 @@ impl Edit {
                 } else {
                     usual
                 };
-                types.push(format!("<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"));
+                types.insert(format!("<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"));
                 let line = format!("<Relationship Id=\"{tag}s\" Type=\"{OFFICE}/styles\" Target=\"/{part}\"/>");
                 relations = package::add(Some(&relations), &[line], String::new);
                 part
             });
-            new.put(&part, styles.tree.written());
+            new.put(&part, styles.written())?;
         }
         if changed {
             // Formulas are reckoned anew when the file is opened, and the order they were reckoned in is found anew.
-            let tree = Tree::parse(self.whole(&self.main)?);
+            let tree = Tree::own(self.whole(&self.main)?);
             let mut tree = tree.ok_or_else(|| Error::damaged(&self.main))?;
             book::reckon(&mut tree);
-            new.put(&self.main, tree.written());
+            new.put(&self.main, tree.written())?;
             if let Some(chain) = of("calcChain") {
                 let without = |bytes: Vec<u8>, name: &str, is: &dyn Fn(xml::Tag<'_>) -> bool| {
-                    let mut tree = Tree::parse(bytes).ok_or_else(|| Error::damaged(name))?;
+                    let mut tree = Tree::own(bytes).ok_or_else(|| Error::damaged(name))?;
                     for id in tree.all(0) {
                         if is(tree.tag(id)) {
                             tree.remove(id);
@@ -350,15 +406,15 @@ impl Edit {
                 gone.push(key(&chain));
             }
         }
-        new.put(&relations_part, relations);
-        types.push(package::RELATIONS.to_owned());
+        new.put(&relations_part, relations)?;
+        types.insert(package::RELATIONS.to_owned());
         for end in ["vml", "rels"] {
             if package::knows(&listed, end) {
                 types.retain(|t| !t.contains(&format!("Extension=\"{end}\"")));
             }
         }
-        types.dedup();
-        new.put(TYPES, package::add(Some(&listed), &types, String::new));
+        let types: Vec<String> = types.into_iter().collect();
+        new.put(TYPES, package::add(Some(&listed), &types, String::new))?;
         let mut zip = zip::Writer::new(out, 6);
         let mut stream = Stream::new(Cursor::new(self.file.as_slice()), self.unpacked);
         let pack = |bytes: &[u8]| zip::pack(&mut Compress::new(Compression::new(3), false), bytes);
@@ -388,11 +444,23 @@ impl Edit {
     fn plain_looks(&self) -> Result<Vec<u8>, Error> {
         let mut most = 0;
         for sheet in &self.sheets {
-            let bytes = self.whole(&sheet.part)?;
-            for at in memchr::memmem::find_iter(&bytes, b" s=\"") {
-                let rest = bytes.get(at + 4..).unwrap_or_default();
-                let end = rest.iter().take(6).position(|b| *b == b'"').unwrap_or(0);
-                most = most.max(rest.get(..end).and_then(digits).unwrap_or(0));
+            let bytes = self.text(&sheet.part)?;
+            let mut walk = Walk::default();
+            loop {
+                match walk.next(&bytes) {
+                    None => return Err(Error::damaged(&sheet.part)),
+                    Some(Piece::End) => break,
+                    Some(Piece::Tag(span)) => {
+                        let tag = tag(&bytes, span);
+                        let look = match tag.local() {
+                            b"c" | b"row" => tag.number(b"s"),
+                            b"col" => tag.number(b"style"),
+                            _ => None,
+                        };
+                        most = most.max(look.unwrap_or(0));
+                    }
+                    Some(Piece::Text(_) | Piece::Raw(_) | Piece::Other(_)) => {}
+                }
             }
         }
         let look = "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>";
@@ -400,59 +468,39 @@ impl Edit {
         Ok(format!("{LOOKS}{looks}</cellXfs></styleSheet>").into_bytes())
     }
 
-    fn tag(&self) -> String {
-        (0..)
-            .map(|n| format!("edited{n}"))
-            .find(|tag| {
-                let used = format!("/{tag}-");
-                !self
-                    .directory
-                    .entries
-                    .iter()
-                    .any(|e| e.name.contains(&used))
-            })
-            .unwrap_or_default()
-    }
-
     /// Puts notes into the parts a sheet has for them, or into new ones.
     fn notes(
         &self,
-        sheet: &Sheet,
+        (sheet, found, rows): (&Sheet, &Found, usize),
         tag: &str,
         bytes: &mut Vec<u8>,
-        new: &mut New,
-        types: &mut Vec<String>,
+        (new, types, relations): (&mut New, &mut BTreeSet<String>, &mut Vec<String>),
     ) -> Result<(), Error> {
-        let of = |kind: &str| {
-            let found = sheet
-                .relations
-                .iter()
-                .find(|r| r.kind == kind && !r.outside);
-            found.map(|r| r.target.clone())
-        };
-        let mut relations = Vec::new();
         let mut relate = |id: &str, kind: &str, part: &str| {
             relations.push(format!(
                 "<Relationship Id=\"{id}\" Type=\"{OFFICE}/{kind}\" Target=\"/{part}\"/>"
             ));
         };
-        let mut fresh = sheet.notes.clone();
-        if let Some(part) = of("comments") {
-            let tree = Tree::parse(self.whole(&part)?).ok_or_else(|| Error::damaged(&part))?;
-            let (after, known) =
-                with_notes(tree, &sheet.notes).ok_or_else(|| Error::damaged(&part))?;
+        let all = sheet.notes.iter();
+        let notes: Vec<Note> = all.map(|((r, c), text)| (*r, *c, text.clone())).collect();
+        let mut fresh = notes.clone();
+        if let Some(part) = sheet.relations.first("comments") {
+            let after = Tree::own(self.whole(part)?).and_then(|tree| with_notes(tree, &notes));
+            let (after, known) = after.ok_or_else(|| Error::damaged(part))?;
             // Those that take the place of others have their box already.
             fresh.retain(|(row, column, _)| !known.contains(&(*row, *column)));
-            new.put(&part, after);
+            new.put(part, after)?;
         } else {
             let part = format!("xl/{tag}-comments.xml");
-            new.put(&part, behind::comments(&sheet.notes));
-            types.push(format!("<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>"));
+            new.put(&part, behind::comments(&notes))?;
+            types.insert(format!("<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>"));
             relate(&format!("{tag}c"), "comments", &part);
         }
-        let legacy = legacy(bytes, &sheet.relations);
-        if let Some(part) = legacy {
-            let shapes = String::from_utf8_lossy(&self.whole(&part)?).into_owned();
+        if let Some(id) = &found.boxes {
+            let part = sheet.relations.part(id);
+            let part = part.ok_or_else(|| Error::damaged(&sheet.part))?;
+            let broken = || Error::damaged(part);
+            let shapes = String::from_utf8(self.text(part)?).map_err(|_| broken())?;
             let most = shapes
                 .split("_x0000_s")
                 .skip(1)
@@ -469,32 +517,22 @@ impl Edit {
             for (id, note) in (most + 1..).zip(&fresh) {
                 behind::note_box(id, note, &mut boxes);
             }
-            let end = shapes.rfind("</").ok_or_else(|| Error::damaged(&part))?;
+            let end = shapes.rfind("</").ok_or_else(broken)?;
             let (before, close) = shapes.split_at_checked(end).unwrap_or_default();
             let all = [before.as_bytes(), &boxes, close.as_bytes()].concat();
-            new.put(&part, all);
+            new.put(part, all)?;
         } else {
             let part = format!("xl/drawings/{tag}.vml");
-            let (boxes, _) = behind::boxes(1, &sheet.notes);
-            new.put(&part, boxes);
-            types.push("<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>".to_owned());
+            let (boxes, _) = behind::boxes(1, &notes);
+            new.put(&part, boxes)?;
+            types.insert("<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>".to_owned());
             let id = format!("{tag}v");
             relate(&id, "vmlDrawing", &part);
-            let (at, prefix) = place(bytes).ok_or_else(|| Error::damaged(&sheet.part))?;
+            let at = place(bytes, rows, "legacyDrawing");
+            let at = at.ok_or_else(|| Error::damaged(&sheet.part))?;
+            let prefix = &found.prefix;
             let line = format!("<{prefix}legacyDrawing xmlns:r=\"{OFFICE}\" r:id=\"{id}\"/>");
             bytes.splice(at..at, line.into_bytes());
-        }
-        if !relations.is_empty() {
-            let name = relations_of(&sheet.part);
-            let before = match self.directory.find(&name) {
-                Some(_) => Some(self.whole(&name)?),
-                None => None,
-            };
-            let empty = || {
-                format!("{HEAD}<Relationships xmlns=\"{PACKAGE}/relationships\"></Relationships>")
-            };
-            let after = package::add(before.as_deref(), &relations, empty);
-            new.put(&name, after);
         }
         Ok(())
     }
@@ -505,8 +543,12 @@ impl Edit {
 struct New(BTreeMap<String, (String, Vec<u8>)>);
 
 impl New {
-    fn put(&mut self, part: &str, bytes: Vec<u8>) {
-        self.0.insert(key(part), (part.to_owned(), bytes));
+    /// A part two sheets have together cannot be changed for one of them.
+    fn put(&mut self, part: &str, bytes: Vec<u8>) -> Result<(), Error> {
+        match self.0.insert(key(part), (part.to_owned(), bytes)) {
+            None => Ok(()),
+            Some(_) => Err(Error::damaged(part)),
+        }
     }
 }
 
@@ -515,19 +557,7 @@ const LOOKS: &str = "<styleSheet xmlns=\"http://schemas.openxmlformats.org/sprea
 <fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>\
 <cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs>";
 
-/// What a sheet has behind the boxes of its notes (ISO/IEC 29500-1 18.3.1.99).
-const BEHIND: [&[u8]; 8] = [
-    b"legacyDrawingHF",
-    b"drawingHF",
-    b"picture",
-    b"oleObjects",
-    b"controls",
-    b"webPublishItems",
-    b"tableParts",
-    b"extLst",
-];
-
-fn bad(row: u32, column: usize, wrong: Wrong) -> Error {
+fn bad((row, column): Place, wrong: Wrong) -> Error {
     Error::BadValue {
         row: row.into(),
         column,
@@ -535,10 +565,14 @@ fn bad(row: u32, column: usize, wrong: Wrong) -> Error {
     }
 }
 
+fn no_format(style: &Style) -> bool {
+    style.format.as_deref().is_some_and(|f| !formats(f))
+}
+
 /// `A1:B2` as two places; a place alone is both.
 fn area(text: &[u8]) -> Option<(Place, Place)> {
     let place = |text: &[u8]| {
-        let (column, row) = column_of(text)?;
+        let (column, row) = begin(text)?;
         Some((digits(row)?, column))
     };
     let colon = text.iter().position(|b| *b == b':');
@@ -548,22 +582,89 @@ fn area(text: &[u8]) -> Option<(Place, Place)> {
     }
 }
 
-fn merged(bytes: &[u8]) -> Option<Vec<(Place, Place)>> {
-    let mut all = Vec::new();
-    for at in memchr::memmem::find_iter(bytes, b"mergeCell ") {
-        let rest = bytes.get(at..)?;
-        let end = xml::tag_end(rest, &mut 0, &mut 0)?;
-        all.extend(xml::Tag(rest.get(..end)?).get(b"ref").and_then(area));
+impl Found {
+    /// Goes through a sheet once; None where it is broken.
+    fn of(bytes: Vec<u8>, heads: &[(Place, Place)]) -> Option<Self> {
+        let mut found = Self::default();
+        let mut guide = Guide::new(Whose::Same);
+        guide.apart = true;
+        let mut walk = Walk::default();
+        loop {
+            let span = match walk.own(&bytes, &mut guide)? {
+                Piece::Tag(span) => span,
+                Piece::End => break,
+                Piece::Text(_) | Piece::Raw(_) | Piece::Other(_) => continue,
+            };
+            let tag = tag(&bytes, span);
+            let area = || tag.get(b"ref").and_then(area);
+            match tag.local() {
+                b"worksheet" if !tag.closes() => {
+                    let name = String::from_utf8_lossy(tag.name());
+                    found.prefix = name.trim_end_matches("worksheet").to_owned();
+                }
+                b"sheetData" if tag.closes() || tag.empty() => {
+                    found.behind = bytes.len() - walk.at;
+                }
+                b"f" => {
+                    if matches!(tag.get(b"t"), Some(b"array" | b"dataTable"))
+                        && let Some((first, last)) = area().filter(|(first, last)| first != last)
+                    {
+                        found.arrays.add(first, last);
+                    }
+                }
+                b"mergeCell" => {
+                    if let Some(((top, left), (bottom, right))) = area() {
+                        // All but the first cell.
+                        if left < right {
+                            found.covered.add((top, left + 1), (top, right));
+                        }
+                        if top < bottom {
+                            found.covered.add((top + 1, left), (bottom, right));
+                        }
+                    }
+                }
+                b"hyperlink" if !tag.closes() => found.links += 1,
+                b"col" => {
+                    if let (Some(first), Some(last), Some(look)) =
+                        (tag.number(b"min"), tag.number(b"max"), tag.number(b"style"))
+                        && first > 0
+                    {
+                        let columns = (last.saturating_sub(1) as usize, look);
+                        found.columns.insert(first as usize - 1, columns);
+                    }
+                }
+                b"legacyDrawing" => found.boxes = Some(tag.text(b"id")?),
+                _ => {}
+            }
+        }
+        // Without rows there is no place to put any.
+        if found.behind == 0 {
+            return None;
+        }
+        for (first, last) in heads {
+            found.heads.add(*first, *last);
+        }
+        for areas in [&mut found.covered, &mut found.heads, &mut found.arrays] {
+            areas.sort();
+        }
+        found.bytes = bytes;
+        Some(found)
     }
-    Some(all)
+
+    /// The look of a cell that is not there, by its column.
+    fn look(&self, column: usize) -> u32 {
+        let before = self.columns.range(..=column).next_back();
+        before.map_or(
+            0,
+            |(_, (last, look))| if column <= *last { *look } else { 0 },
+        )
+    }
 }
 
-/// Where the boxes of the notes are to be named in a sheet, and what stands before the names of its elements. Only what is behind the rows is looked at.
-fn place(bytes: &[u8]) -> Option<(usize, String)> {
-    let mut walk = Walk {
-        at: memchr::memmem::rfind(bytes, b"sheetData")?,
-    };
-    walk.at += memchr::memchr(b'>', bytes.get(walk.at..)?)? + 1;
+/// Where an element is to be put that a sheet does not have, from the end of its rows on.
+fn place(bytes: &[u8], rows: usize, element: &str) -> Option<usize> {
+    let behind = behind(element);
+    let mut walk = Walk { at: rows };
     let mut deep = 0;
     loop {
         let from = walk.at;
@@ -571,11 +672,8 @@ fn place(bytes: &[u8]) -> Option<(usize, String)> {
             continue;
         };
         let tag = tag(bytes, span);
-        let known = BEHIND.contains(&tag.local());
-        if deep == 0 && (tag.closes() || known) {
-            let name = tag.name();
-            let prefix = name.get(..name.len() - tag.local().len())?;
-            return Some((from, String::from_utf8_lossy(prefix).into_owned()));
+        if deep == 0 && (tag.closes() || is_among(behind, tag)) {
+            return Some(from);
         }
         if tag.closes() {
             deep -= 1;
@@ -585,19 +683,9 @@ fn place(bytes: &[u8]) -> Option<(usize, String)> {
     }
 }
 
-/// The part with the boxes of the notes of a sheet: that of the element `legacyDrawing`, not that of its headers.
-fn legacy(bytes: &[u8], relations: &[Relation]) -> Option<String> {
-    let mut found = memchr::memmem::find_iter(bytes, b"legacyDrawing ");
-    let rest = bytes.get(found.next()?..)?;
-    let end = xml::tag_end(rest, &mut 0, &mut 0)?;
-    let id = xml::Tag(rest.get(..end)?).text(b"id")?;
-    let found = relations.iter().find(|r| r.id == id && !r.outside);
-    found.map(|r| r.target.clone())
-}
-
-fn written(value: Value<'_>, formula: Option<&str>, from_1904: bool) -> Result<Written, Wrong> {
+fn written(value: &Value<'_>, formula: Option<&str>, from_1904: bool) -> Result<Written, Wrong> {
     let mut out = Vec::new();
-    let sort = typed(&value, from_1904, &mut out);
+    let sort = typed(value, from_1904, &mut out);
     let mut written = Written {
         kind: "",
         dated: None,
@@ -605,11 +693,8 @@ fn written(value: Value<'_>, formula: Option<&str>, from_1904: bool) -> Result<W
         inside: String::new(),
     };
     if let Some(formula) = formula {
-        if formula.is_empty() || formula.encode_utf16().count() > 8192 {
-            return Err(Wrong::Long);
-        }
         let mut text = Vec::new();
-        characters(formula, &mut text);
+        characters(&kept(formula)?, &mut text);
         written.formula = String::from_utf8(text).ok();
     }
     match sort {
@@ -638,60 +723,157 @@ fn written(value: Value<'_>, formula: Option<&str>, from_1904: bool) -> Result<W
 }
 
 /// Puts notes among those that are there; gives the places that had one already.
-fn with_notes(mut tree: Tree, notes: &[Note]) -> Option<(Vec<u8>, Vec<Place>)> {
+fn with_notes(mut tree: Tree, notes: &[Note]) -> Option<(Vec<u8>, HashSet<Place>)> {
     let root = tree.root();
     let list = tree.child(root, b"commentList")?;
     let name = tree.tag(root).name().to_vec();
     let prefix = String::from_utf8_lossy(name.strip_suffix(b"comments")?).into_owned();
-    let mut known = Vec::new();
+    let mut there: HashMap<Place, u32> = HashMap::new();
+    for id in tree.elements(list) {
+        if let Some((place, _)) = tree.tag(id).get(b"ref").and_then(area) {
+            there.entry(place).or_insert(id);
+        }
+    }
+    let mut known = HashSet::new();
     for (row, column, text) in notes {
         let mut line = Vec::new();
         behind::note(*row, *column, text, &prefix, &mut line);
-        let place = (*row, *column);
-        let at = |tree: &Tree, id: u32| {
-            let said = tree.tag(id).get(b"ref").and_then(area);
-            said.map(|(place, _)| place)
-        };
-        let same = tree.elements(list).find(|k| at(&tree, *k) == Some(place));
-        if let Some(old) = same {
-            known.push(place);
-            let span = tree.add(&line);
-            let new = tree.node(list, What::Bytes(span), Vec::new());
-            tree.replace(old, &[new]);
-        } else {
-            tree.insert(list, &line, &[]);
+        let old = there.get(&(*row, *column)).copied();
+        tree.insert(list, &line, old.unwrap_or(0));
+        if let Some(old) = old {
+            known.insert((*row, *column));
+            tree.remove(old);
         }
     }
     Some((tree.written(), known))
 }
 
 impl Sheet {
-    fn note(&mut self, (row, column): Place, text: &str) -> Result<(), Wrong> {
+    fn note(&mut self, place: Place, text: &str) -> Result<(), Error> {
         if text.encode_utf16().count() > TEXT {
-            return Err(Wrong::Long);
+            return Err(bad(place, Wrong::Long));
         }
-        self.notes.retain(|(r, c, _)| (*r, *c) != (row, column));
-        self.notes.push((row, column, text.to_owned()));
-        self.notes.sort_by_key(|(row, column, _)| (*row, *column));
+        self.notes.insert(place, text.to_owned());
         Ok(())
     }
 
-    /// Goes through the sheet once and writes it with its changes.
-    fn rewrite(&self, bytes: &[u8], mut styles: Option<&mut Styles>) -> Result<Vec<u8>, Error> {
+    fn link(&mut self, place: Place, to: &str) -> Result<(), Error> {
+        let there = self.found.as_ref().map_or(0, |f| f.links);
+        if !leads(to) || there + self.links.len() >= LINKS {
+            return Err(bad(place, Wrong::Link));
+        }
+        self.links.insert(place, to.to_owned());
+        Ok(())
+    }
+
+    /// Puts the new links behind the rows, in the place of those the same cells had. Gives the lines that say where they lead.
+    fn linked(
+        &self,
+        found: &Found,
+        tag: &str,
+        rows: usize,
+        bytes: &mut Vec<u8>,
+    ) -> Result<Vec<String>, Error> {
+        if self.links.is_empty() {
+            return Ok(Vec::new());
+        }
+        let prefix = &found.prefix;
+        let mut ids: HashMap<&str, usize> = HashMap::new();
+        let mut lines = Vec::new();
+        let mut all = String::new();
+        for ((row, column), to) in &self.links {
+            let new = ids.len();
+            let id = *ids.entry(to).or_insert_with(|| {
+                let mut address = Vec::new();
+                xml::escape(to, &mut address);
+                let address = String::from_utf8_lossy(&address);
+                lines.push(format!("<Relationship Id=\"{tag}l{new}\" Type=\"{OFFICE}/hyperlink\" Target=\"{address}\" TargetMode=\"External\"/>"));
+                new
+            });
+            let _ = write!(
+                all,
+                "<{prefix}hyperlink xmlns:r=\"{OFFICE}\" ref=\"{}{row}\" r:id=\"{tag}l{id}\"/>",
+                letters(*column)
+            );
+        }
+        let behind = behind("hyperlinks");
         let broken = || Error::damaged(&self.part);
+        let mut out = bytes.get(..rows).unwrap_or_default().to_vec();
+        let mut copied = rows;
+        let mut walk = Walk { at: rows };
+        let mut deep = 0;
+        let mut inside = false;
+        loop {
+            let from = walk.at;
+            let piece = walk.next(bytes).filter(|p| *p != Piece::End);
+            let Piece::Tag(span) = piece.ok_or_else(broken)? else {
+                continue;
+            };
+            let tag = crate::tree::tag(bytes, span);
+            let old = tag.get(b"ref").and_then(area).filter(|(a, b)| a == b);
+            let gone = inside && deep == 1 && old.is_some_and(|(a, _)| self.links.contains_key(&a));
+            let list = tag.local() == b"hyperlinks";
+            let end = deep == 1 && inside && tag.closes();
+            if gone && !tag.closes() {
+                out.extend_from_slice(bytes.get(copied..from).unwrap_or_default());
+                walk.over(bytes, tag).ok_or_else(broken)?;
+                copied = walk.at;
+                continue;
+            }
+            if end
+                || (deep == 0 && (tag.closes() || (list && tag.empty()) || is_among(behind, tag)))
+            {
+                out.extend_from_slice(bytes.get(copied..from).unwrap_or_default());
+                copied = from;
+                if end {
+                    out.extend_from_slice(all.as_bytes());
+                } else {
+                    out.extend_from_slice(
+                        format!("<{prefix}hyperlinks>{all}</{prefix}hyperlinks>").as_bytes(),
+                    );
+                    if list {
+                        copied = walk.at;
+                    }
+                }
+                break;
+            }
+            if tag.closes() {
+                deep -= 1;
+            } else if !tag.empty() {
+                inside |= deep == 0 && list;
+                deep += 1;
+            }
+        }
+        out.extend_from_slice(bytes.get(copied..).unwrap_or_default());
+        *bytes = out;
+        Ok(lines)
+    }
+
+    /// Goes through the sheet once and writes it with its changes.
+    fn rewrite(
+        &self,
+        found: &Found,
+        most: u64,
+        mut styles: Option<&mut Styles>,
+    ) -> Result<Vec<u8>, Error> {
+        let broken = || Error::damaged(&self.part);
+        let (bytes, prefix) = (found.bytes.as_slice(), found.prefix.as_str());
         let mut out = Vec::with_capacity(bytes.len() + self.changes.len() * 80);
         let mut changes = self.changes.iter().peekable();
+        let mut guide = Guide::new(Whose::Same);
+        guide.apart = true;
         let mut walk = Walk::default();
-        let mut prefix = String::new();
         let mut rows = Rows {
             part: &self.part,
+            found,
             lost: HashMap::new(),
+            left: most,
         };
         let mut row = 0;
         let mut copied = 0;
         loop {
             let from = walk.at;
-            let piece = walk.next(bytes).ok_or_else(broken)?;
+            let piece = walk.own(bytes, &mut guide).ok_or_else(broken)?;
             let Piece::Tag(span) = piece else {
                 if piece == Piece::End {
                     break;
@@ -700,10 +882,6 @@ impl Sheet {
             };
             let tag = tag(bytes, span);
             match (tag.local(), tag.closes()) {
-                (b"worksheet", false) => {
-                    let name = String::from_utf8_lossy(tag.name());
-                    name.trim_end_matches("worksheet").clone_into(&mut prefix);
-                }
                 (b"dimension", false) => {
                     // Programs that trust it would not see what stands beyond.
                     let said = tag.get(b"ref").and_then(area);
@@ -723,13 +901,7 @@ impl Sheet {
                         out.extend_from_slice(format!("<{prefix}sheetData>").as_bytes());
                     }
                     while let Some((number, _)) = changes.peek().map(|(p, _)| **p) {
-                        rows.fresh(
-                            number,
-                            &mut changes,
-                            &prefix,
-                            styles.as_deref_mut(),
-                            &mut out,
-                        )?;
+                        rows.fresh(number, &mut changes, styles.as_deref_mut(), &mut out)?;
                     }
                     out.extend_from_slice(format!("</{prefix}sheetData>").as_bytes());
                     copied = walk.at;
@@ -753,13 +925,7 @@ impl Sheet {
                         if before >= row {
                             break;
                         }
-                        rows.fresh(
-                            before,
-                            &mut changes,
-                            &prefix,
-                            styles.as_deref_mut(),
-                            &mut out,
-                        )?;
+                        rows.fresh(before, &mut changes, styles.as_deref_mut(), &mut out)?;
                     }
                     out.extend_from_slice(format!("<{prefix}row r=\"{row}\"").as_bytes());
                     for (name, value) in tag.attributes() {
@@ -769,15 +935,26 @@ impl Sheet {
                         }
                     }
                     out.push(b'>');
-                    let empty = tag.empty();
-                    rows.old(
-                        row,
-                        (bytes, &mut walk, empty),
-                        &mut changes,
-                        &prefix,
-                        styles.as_deref_mut(),
-                        &mut out,
-                    )?;
+                    if tag.empty() {
+                        rows.rest(
+                            (row, usize::MAX),
+                            None,
+                            &mut changes,
+                            styles.as_deref_mut(),
+                            &mut out,
+                        )?;
+                    } else {
+                        let look = tag.yes(b"customFormat", false);
+                        let look = tag.number(b"s").filter(|_| look);
+                        let walks = (&mut walk, &mut guide);
+                        rows.old(
+                            (row, look),
+                            walks,
+                            &mut changes,
+                            styles.as_deref_mut(),
+                            &mut out,
+                        )?;
+                    }
                     out.extend_from_slice(format!("</{prefix}row>").as_bytes());
                     copied = walk.at;
                 }
@@ -819,8 +996,11 @@ type Changes<'c> = std::iter::Peekable<std::collections::btree_map::Iter<'c, Pla
 /// Writes the rows that change.
 struct Rows<'p> {
     part: &'p str,
+    found: &'p Found,
     /// Formulas that others share and that are gone: those have to be written out.
     lost: HashMap<u32, (Place, Vec<Bit>)>,
+    /// How many letters that may still make.
+    left: u64,
 }
 
 impl Rows<'_> {
@@ -829,120 +1009,130 @@ impl Rows<'_> {
         &mut self,
         row: u32,
         changes: &mut Changes<'_>,
-        prefix: &str,
+        styles: Option<&mut Styles>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), Error> {
+        let prefix = &self.found.prefix;
+        out.extend_from_slice(format!("<{prefix}row r=\"{row}\">").as_bytes());
+        self.rest((row, usize::MAX), None, changes, styles, out)?;
+        out.extend_from_slice(format!("</{prefix}row>").as_bytes());
+        Ok(())
+    }
+
+    /// The cells before a place of a row that were not there. They look as their row does, or as their column.
+    fn rest(
+        &mut self,
+        (row, end): Place,
+        look: Option<u32>,
+        changes: &mut Changes<'_>,
         mut styles: Option<&mut Styles>,
         out: &mut Vec<u8>,
     ) -> Result<(), Error> {
-        out.extend_from_slice(format!("<{prefix}row r=\"{row}\">").as_bytes());
-        while let Some((place, change)) = changes.next_if(|(p, _)| p.0 == row) {
-            self.cell(*place, None, change, prefix, styles.as_deref_mut(), out)?;
+        while let Some((place, change)) = changes.next_if(|(p, _)| p.0 == row && p.1 < end) {
+            let look = look.unwrap_or_else(|| self.found.look(place.1));
+            self.cell(*place, Err(look), change, styles.as_deref_mut(), out)?;
         }
-        out.extend_from_slice(format!("</{prefix}row>").as_bytes());
         Ok(())
     }
 
     /// A row that is there: the cells that do not change are copied.
     fn old(
         &mut self,
-        row: u32,
-        (bytes, walk, empty): (&[u8], &mut Walk, bool),
+        (row, look): (u32, Option<u32>),
+        (walk, guide): (&mut Walk, &mut Guide),
         changes: &mut Changes<'_>,
-        prefix: &str,
         mut styles: Option<&mut Styles>,
         out: &mut Vec<u8>,
     ) -> Result<(), Error> {
         let broken = || Error::damaged(self.part);
+        let bytes = self.found.bytes.as_slice();
         let mut next = 0;
         loop {
-            if empty {
-                break;
-            }
             let from = walk.at;
-            let piece = walk.next(bytes).ok_or_else(broken)?;
-            let Piece::Tag(span) = piece else {
-                if piece == Piece::End {
-                    return Err(broken());
+            let first = match walk.own(bytes, guide).ok_or_else(broken)? {
+                Piece::Tag(span) => tag(bytes, span),
+                Piece::Other(span) => {
+                    out.extend_from_slice(span.of(bytes));
+                    continue;
                 }
-                continue;
+                Piece::End => return Err(broken()),
+                Piece::Text(_) | Piece::Raw(_) => continue,
             };
-            let first = tag(bytes, span);
             if first.closes() {
                 break;
             }
             // Goes to the end of the element, whatever it is.
-            let mut deep = i32::from(!first.empty());
-            let mut formula: Option<(Span, Option<Span>)> = None;
+            let mut deep = u32::from(!first.empty());
+            let mut formula: Option<(xml::Tag<'_>, String)> = None;
             let mut inside = false;
             // Where the formula ends.
             let mut behind = from;
             while deep > 0 {
-                match walk.next(bytes).ok_or_else(broken)? {
+                match walk.own(bytes, guide).ok_or_else(broken)? {
                     Piece::Tag(span) => {
                         let inner = tag(bytes, span);
-                        inside = inner.local() == b"f" && !inner.closes() && !inner.empty();
-                        if inner.local() == b"f" {
-                            behind = walk.at;
-                        }
+                        let is = deep == 1 + u32::from(inside) && inner.local() == b"f";
                         if inner.closes() {
                             deep -= 1;
                         } else {
-                            deep += i32::from(!inner.empty());
-                            if inner.local() == b"f" {
-                                formula = Some((span, None));
+                            deep += u32::from(!inner.empty());
+                        }
+                        if is {
+                            inside = !inner.closes() && !inner.empty();
+                            behind = walk.at;
+                            if !inner.closes() {
+                                formula = Some((inner, String::new()));
                             }
                         }
                     }
                     Piece::Text(span) => {
+                        if let Some((_, text)) = formula.as_mut().filter(|_| inside)
+                            && !xml::unescape(span.of(bytes), text)
+                        {
+                            return Err(broken());
+                        }
+                    }
+                    Piece::Raw(span) => {
                         if let Some((_, text)) = formula.as_mut().filter(|_| inside) {
-                            *text = Some(span);
+                            text.push_str(&String::from_utf8_lossy(span.of(bytes)));
                         }
                     }
                     Piece::End => return Err(broken()),
-                    Piece::Raw(_) | Piece::Other(_) => {}
+                    Piece::Other(_) => {}
                 }
             }
             if first.local() != b"c" {
                 out.extend_from_slice(bytes.get(from..walk.at).unwrap_or_default());
                 continue;
             }
-            let column = first.get(b"r").and_then(column_of).map_or(next, |(c, _)| c);
-            next = column + 1;
-            while let Some((place, change)) = changes.next_if(|(p, _)| p.0 == row && p.1 < column) {
-                self.cell(*place, None, change, prefix, styles.as_deref_mut(), out)?;
+            let said = first
+                .get(b"r")
+                .map(|r| column_of(r, row).ok_or_else(broken));
+            let column = said.transpose()?.unwrap_or(next);
+            // Two cells of one name, or one before another it should follow: what is put between them would be anywhere.
+            if column < next {
+                return Err(broken());
             }
+            next = column + 1;
             let place = (row, column);
+            self.rest(place, look, changes, styles.as_deref_mut(), out)?;
             let change = changes.next_if(|(p, _)| **p == place).map(|(_, c)| c);
             let old = Old {
                 first,
                 whole: bytes.get(from..walk.at).unwrap_or_default(),
                 behind: bytes.get(behind..walk.at).unwrap_or_default(),
-                formula: formula.map(|(f, text)| {
-                    let mut said = String::new();
-                    let text = text.map(|t| t.of(bytes)).unwrap_or_default();
-                    xml::unescape(text, &mut said);
-                    (tag(bytes, f), said)
-                }),
+                formula,
             };
             match change {
-                Some(change) => self.cell(
-                    place,
-                    Some(&old),
-                    change,
-                    prefix,
-                    styles.as_deref_mut(),
-                    out,
-                )?,
-                None => self.copy(place, &old, prefix, out),
+                Some(change) => self.cell(place, Ok(&old), change, styles.as_deref_mut(), out)?,
+                None => self.copy(place, &old, out)?,
             }
         }
-        while let Some((place, change)) = changes.next_if(|(p, _)| p.0 == row) {
-            self.cell(*place, None, change, prefix, styles.as_deref_mut(), out)?;
-        }
-        Ok(())
+        self.rest((row, usize::MAX), look, changes, styles, out)
     }
 
     /// The formula of a cell that shares it with one that is gone.
-    fn own_formula(&self, (row, column): Place, old: &Old<'_>) -> Option<String> {
+    fn own_formula(&mut self, (row, column): Place, old: &Old<'_>) -> Option<String> {
         let (said, text) = old.formula.as_ref()?;
         if said.get(b"t") != Some(b"shared") || !text.is_empty() {
             return None;
@@ -959,13 +1149,20 @@ impl Rows<'_> {
     }
 
     /// A cell that does not change, in a row that does.
-    fn copy(&self, place: Place, old: &Old<'_>, prefix: &str, out: &mut Vec<u8>) {
+    fn copy(&mut self, place: Place, old: &Old<'_>, out: &mut Vec<u8>) -> Result<(), Error> {
+        let prefix = &self.found.prefix;
         let formula = self.own_formula(place, old);
+        // Thousands may share a long one.
+        let long = formula.as_ref().map_or(0, |f| f.len() as u64);
+        self.left = self
+            .left
+            .checked_sub(long)
+            .ok_or(Error::TooLarge(Limit::Unpacked))?;
         if formula.is_none() && old.first.get(b"r").is_some() {
             out.extend_from_slice(old.whole);
-            return;
+            return Ok(());
         }
-        self.open(place, old.first, &[], prefix, out);
+        self.open(place, old.first, &[], out);
         // What was in the cell, without its first tag and a formula that is written anew.
         let first = old.first.0.len() + 2;
         let mut rest = old.whole.get(first..).unwrap_or_default();
@@ -979,6 +1176,7 @@ impl Rows<'_> {
             out.extend_from_slice(b"/>");
         }
         out.extend_from_slice(rest);
+        Ok(())
     }
 
     /// The first tag of a cell with other attributes than it had.
@@ -987,9 +1185,9 @@ impl Rows<'_> {
         (row, column): Place,
         old: xml::Tag<'_>,
         other: &[(&str, String)],
-        prefix: &str,
         out: &mut Vec<u8>,
     ) {
+        let prefix = &self.found.prefix;
         out.extend_from_slice(format!("<{prefix}c r=\"{}{row}\"", letters(column)).as_bytes());
         for (name, value) in old.attributes() {
             if name != b"r" && !other.iter().any(|(n, _)| n.as_bytes() == name) {
@@ -1005,23 +1203,26 @@ impl Rows<'_> {
     fn cell(
         &mut self,
         place: Place,
-        old: Option<&Old<'_>>,
+        // Or how it looks where there is none yet.
+        old: Result<&Old<'_>, u32>,
         change: &Change,
-        prefix: &str,
         styles: Option<&mut Styles>,
         out: &mut Vec<u8>,
     ) -> Result<(), Error> {
-        let (row, column) = place;
+        let prefix = &self.found.prefix;
         let nothing = xml::Tag(b"c/");
         let first = old.map_or(nothing, |o| o.first);
-        let mut style = first.number(b"s").unwrap_or(0);
+        let mut style = match old {
+            Ok(old) => old.first.number(b"s").unwrap_or(0),
+            Err(look) => look,
+        };
         if let Some(styles) = styles {
             let dated = change.value.as_ref().and_then(|v| v.dated);
             style = styles.of_value(style, dated);
             if let Some(over) = &change.style {
                 style = styles
                     .styled(style, over)
-                    .ok_or_else(|| bad(row, column, Wrong::Styles))?;
+                    .ok_or_else(|| bad(place, Wrong::Styles))?;
             }
         }
         let look = if style > 0 {
@@ -1031,16 +1232,16 @@ impl Rows<'_> {
         };
         let Some(value) = &change.value else {
             // Only how it looks changes.
-            let Some(old) = old else {
-                self.open(place, nothing, &[("s", look)], prefix, out);
+            let Ok(old) = old else {
+                self.open(place, nothing, &[("s", look)], out);
                 out.pop();
                 out.extend_from_slice(b"/>");
                 return Ok(());
             };
             let mut head = Vec::new();
-            self.open(place, first, &[("s", look)], prefix, &mut head);
+            self.open(place, first, &[("s", look)], &mut head);
             let mut whole = Vec::new();
-            self.copy(place, old, prefix, &mut whole);
+            self.copy(place, old, &mut whole)?;
             let end = xml::tag_end(&whole, &mut 0, &mut 0).unwrap_or(0);
             if first.empty() {
                 head.pop();
@@ -1050,20 +1251,13 @@ impl Rows<'_> {
             out.extend_from_slice(whole.get(end + 1..).unwrap_or_default());
             return Ok(());
         };
-        if let Some((said, text)) = old.and_then(|o| o.formula.as_ref()) {
-            let several = said.get(b"ref").and_then(area).is_some_and(|(a, b)| a != b);
-            match said.get(b"t") {
-                Some(b"shared") if !text.is_empty() => {
-                    if let Some(n) = said.number(b"si") {
-                        let bits = formula::parse(text, &|_| Some(0));
-                        self.lost.insert(n, (place, bits));
-                    }
-                }
-                Some(b"array" | b"dataTable") if several => {
-                    return Err(bad(row, column, Wrong::Array));
-                }
-                _ => {}
-            }
+        if let Some((said, text)) = old.ok().and_then(|o| o.formula.as_ref())
+            && said.get(b"t") == Some(b"shared")
+            && !text.is_empty()
+            && let Some(n) = said.number(b"si")
+        {
+            let bits = formula::parse(text, &|_| Some(0));
+            self.lost.insert(n, (place, bits));
         }
         // `cm` and `vm` say something of the value that is gone.
         let gone = |n| (n, String::new());
@@ -1072,7 +1266,6 @@ impl Rows<'_> {
             place,
             first,
             &[("s", look), kind, gone("cm"), gone("vm")],
-            prefix,
             out,
         );
         let mut inside = String::new();

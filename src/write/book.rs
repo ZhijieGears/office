@@ -1,10 +1,12 @@
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
 use jiff::civil::DateTime;
 
 use super::behind::{self, Lying, Note, Range, TableColumn};
-use super::rules::{self, FORMULA};
-use super::style::{Look, Looks};
+use super::rules;
+use super::style::{Look, Looks, formats};
 use super::{
     Border, Column, HEAD, MAIN, OFFICE, PACKAGE, Paper, RowOptions, SheetOptions, Style, Total,
     Value, WorkbookOptions,
@@ -20,7 +22,7 @@ use crate::zip;
 pub(crate) const ROWS: u32 = 1_048_576;
 pub(crate) const COLUMNS: usize = 16_384;
 pub(crate) const TEXT: usize = 32_767;
-const LINKS: usize = 65_530;
+pub(crate) const LINKS: usize = 65_530;
 /// Rows looked at for how wide the columns are, and the bytes they may have.
 const LOOKED_AT: u32 = 1000;
 const FULL: usize = 64 << 10;
@@ -62,12 +64,12 @@ type Beside<'o> = (
 );
 
 /// How a cell differs from what its column says.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct How<'v> {
     row: Option<&'v Style>,
     own: Option<&'v Style>,
     middle: bool,
-    formula: Option<&'v str>,
+    formula: Option<Cow<'v, str>>,
 }
 
 /// First row and column, last row and column.
@@ -94,10 +96,16 @@ struct Open {
     links: Vec<(String, String)>,
     notes: Vec<Note>,
     merged: Vec<Area>,
+    /// Where the first of its choices is among all.
+    choices: usize,
     /// By column: the row down to which it is covered by a cell above.
     covered: Vec<u32>,
     shown: Vec<Shown>,
     pictures: Vec<(Vec<u8>, Picture)>,
+    /// The places of those with the same sum and length.
+    alike: HashMap<(u32, usize), Vec<usize>>,
+    /// The last row there may be: a total needs one below.
+    most: u32,
     /// What the row being written adds to the totals.
     adds: Vec<(usize, number::Add)>,
 }
@@ -109,13 +117,6 @@ struct Mark {
     notes: usize,
     merged: usize,
     shown: usize,
-}
-
-struct Choices {
-    /// Where they are asked for, and where they stand.
-    sheet: usize,
-    column: usize,
-    all: Vec<String>,
 }
 
 /// How many there are of the parts that are numbered through the whole file.
@@ -135,10 +136,14 @@ pub(crate) struct Book<W: Write> {
     options: WorkbookOptions,
     /// The names of the sheets, and whether they are hidden.
     names: Vec<(String, bool)>,
+    /// The names in small letters, and the first sheet that is not hidden.
+    known: HashSet<String>,
+    seen: Option<usize>,
     open: Option<Open>,
     text: Vec<u8>,
     looks: Looks,
-    choices: Vec<Choices>,
+    /// What people may choose from, in the order of the columns that ask for it.
+    choices: Vec<Vec<String>>,
     /// What each part is, and names the workbook has.
     types: String,
     defined: String,
@@ -164,6 +169,8 @@ impl<W: Write> Book<W> {
             zip,
             options: options.clone(),
             names: Vec::new(),
+            known: HashSet::new(),
+            seen: None,
             open: None,
             text: Vec::with_capacity(FULL * 2),
             looks: Looks::new(),
@@ -184,7 +191,7 @@ impl<W: Write> Book<W> {
             || name.starts_with('\'')
             || name.ends_with('\'')
             || !name.chars().all(|c| allowed(c) && !c.is_control())
-            || self.names.iter().any(|(n, _)| n.to_lowercase() == small)
+            || self.known.contains(&small)
         {
             return Err(Error::BadName(name.to_owned()));
         }
@@ -192,28 +199,31 @@ impl<W: Write> Book<W> {
             return Err(Error::TooLarge(Limit::Columns));
         }
         if options.table {
-            let mut names = std::collections::HashSet::new();
+            let mut names = HashSet::new();
             for column in &columns {
-                if column.name.is_empty() || !names.insert(column.name.to_lowercase()) {
+                let long = column.name.encode_utf16().count() > 255;
+                if long || column.name.is_empty() || !names.insert(column.name.to_lowercase()) {
                     return Err(Error::BadName(column.name.clone()));
                 }
             }
         }
         check(&options, &columns)?;
+        let asked = columns.iter().filter(|c| !c.choices.is_empty()).count();
+        // They stand side by side in one sheet.
+        if self.choices.len() + asked > COLUMNS {
+            return Err(Error::TooLarge(Limit::Columns));
+        }
         self.close()?;
         self.begin(options, columns)
     }
 
     fn begin(&mut self, options: SheetOptions, columns: Vec<Column>) -> Result<(), Error> {
         let sheet = self.names.len();
-        for (column, c) in columns
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| !c.choices.is_empty())
-        {
-            let all = c.choices.clone();
-            self.choices.push(Choices { sheet, column, all });
+        let first = self.choices.len();
+        for c in columns.iter().filter(|c| !c.choices.is_empty()) {
+            self.choices.push(c.choices.clone());
         }
+        let totals = u32::from(columns.iter().any(|c| c.total.is_some()));
         let places = columns.into_iter().enumerate().map(|(n, column)| Place {
             column,
             letters: letters(n),
@@ -231,11 +241,18 @@ impl<W: Write> Book<W> {
             links: Vec::new(),
             notes: Vec::new(),
             merged: Vec::new(),
+            choices: first,
             covered: Vec::new(),
             shown: Vec::new(),
             pictures: Vec::new(),
+            alike: HashMap::new(),
+            most: ROWS - totals,
             adds: Vec::new(),
         };
+        if !open.options.hidden && self.seen.is_none() {
+            self.seen = Some(sheet);
+        }
+        self.known.insert(open.options.name.to_lowercase());
         self.names
             .push((open.options.name.clone(), open.options.hidden));
         let part = format!("xl/worksheets/sheet{}.xml", self.names.len());
@@ -253,7 +270,7 @@ impl<W: Write> Book<W> {
     }
 
     fn look(&mut self, style: Style, open: bool) -> Result<u32, Wrong> {
-        self.looks.of(Look { style, open }).ok_or(Wrong::Styles)
+        self.looks.of(Look { style, open })
     }
 
     /// Writes what stands above the rows: titles, names several columns share, and the names of the columns.
@@ -367,8 +384,8 @@ impl<W: Write> Book<W> {
         options: Option<&RowOptions>,
         values: impl Iterator<Item = Value<'v>>,
     ) -> Result<(), Error> {
-        if open.rows == ROWS {
-            return Err(Error::TooLarge(Limit::Output));
+        if open.rows >= open.most {
+            return Err(Error::TooLarge(Limit::Rows));
         }
         let before = Mark {
             text: self.text.len(),
@@ -440,7 +457,15 @@ impl<W: Write> Book<W> {
             let height = of.height.or(pictured.then_some(PICTURED));
             let mut said = Vec::new();
             if let Some(height) = height {
-                let height = height.clamp(0.0, 409.0);
+                if !(0.0..f64::INFINITY).contains(&height) {
+                    self.back(open, &before);
+                    return Err(Error::BadValue {
+                        row: u64::from(open.rows) + 1,
+                        column: 0,
+                        wrong: Wrong::Size,
+                    });
+                }
+                let height = height.min(409.0);
                 let _ = write!(said, " ht=\"{height}\" customHeight=\"1\"");
             }
             if of.level > 0 {
@@ -515,7 +540,14 @@ impl<W: Write> Book<W> {
                     if note.encode_utf16().count() > TEXT {
                         return Err(Wrong::Long);
                     }
-                    open.notes.push((row, column, note.to_owned()));
+                    match open.notes.last_mut() {
+                        // A cell has room for one.
+                        Some((r, c, before)) if (*r, *c) == (row, column) => {
+                            before.push('\n');
+                            before.push_str(note);
+                        }
+                        _ => open.notes.push((row, column, note.to_owned())),
+                    }
                     *inner
                 }
                 Value::Over(inner, rows, columns) => {
@@ -525,19 +557,18 @@ impl<W: Write> Book<W> {
                     *inner
                 }
                 Value::Formula(formula, inner) => {
-                    let formula = formula.strip_prefix('=').unwrap_or(formula);
-                    if formula.is_empty() || formula.encode_utf16().count() > FORMULA {
-                        return Err(Wrong::Long);
-                    }
                     self.formulas = true;
-                    how.formula = Some(formula);
+                    how.formula = Some(rules::kept(formula)?);
                     *inner
                 }
                 Value::Picture(bytes) => {
                     let picture = Picture::of(bytes).ok_or(Wrong::Picture)?;
-                    let same = open.pictures.iter().position(|(b, _)| b == bytes);
-                    let picture = same.unwrap_or_else(|| {
+                    let sum = (crc32fast::hash(bytes), bytes.len());
+                    let alike = open.alike.entry(sum).or_default();
+                    let is = |n: &&usize| open.pictures.get(**n).is_some_and(|(b, _)| b == bytes);
+                    let picture = alike.iter().find(is).copied().unwrap_or_else(|| {
                         open.pictures.push((bytes.to_vec(), picture));
+                        alike.push(open.pictures.len() - 1);
                         open.pictures.len() - 1
                     });
                     let height = options.and_then(|o| o.height).unwrap_or(PICTURED);
@@ -604,7 +635,7 @@ impl<W: Write> Book<W> {
             head.push_str(" rightToLeft=\"1\"");
         }
         let sheet = self.names.len() - 1;
-        if self.names.iter().position(|(_, hidden)| !hidden) == Some(sheet) {
+        if self.seen == Some(sheet) {
             head.push_str(" tabSelected=\"1\"");
         }
         let down = if options.freeze { open.head } else { 0 };
@@ -674,7 +705,11 @@ impl<W: Write> Book<W> {
                             style,
                             open: column.input,
                         })
-                        .unwrap_or(0);
+                        .map_err(|wrong| Error::BadValue {
+                            row: 0,
+                            column: n - 1,
+                            wrong,
+                        })?;
                     head.push_str(&format!(" style=\"{style}\""));
                 }
                 if column.hidden {
@@ -708,29 +743,25 @@ impl<W: Write> Book<W> {
     ) -> Result<(), Wrong> {
         let (links, adds) = to;
         let plain = how.is_none_or(|h| h.row.is_none() && h.own.is_none() && !h.middle);
-        let formula = how.and_then(|h| h.formula);
+        let formula = how.and_then(|h| h.formula.as_deref());
         let sort = match value {
             Value::Empty | Value::Text("") if plain && formula.is_none() => return Ok(()),
             Value::Empty | Value::Text(_) => Sort::Text,
             Value::Bool(_) => Sort::Bool,
             Value::Link(_, to) => {
-                let to = to.to_ascii_lowercase();
-                let safe = ["http://", "https://", "mailto:"]
-                    .iter()
-                    .any(|s| to.starts_with(s));
-                if safe && links.len() < LINKS && to.len() <= 2079 {
+                if leads(to) && links.len() < LINKS {
                     Sort::Link
                 } else {
                     Sort::Text
                 }
             }
             Value::Number(s) if !number::is_decimal(s) => return Err(Wrong::Number),
-            Value::Number(s) if number::weight(s) > 15 => Sort::Text,
-            Value::Int(n) if n.unsigned_abs() >= 1_000_000_000_000_000 => Sort::Text,
+            Value::Number(s) if !number::fits(s) => Sort::Text,
+            Value::Int(n) if !number::fits_whole(n) => Sort::Text,
             Value::Number(_) | Value::Int(_) => Sort::Number,
             Value::Money(amount, currency) => {
                 number::decimals(currency).ok_or(Wrong::Currency)?;
-                if amount.unsigned_abs() >= 1_000_000_000_000_000 {
+                if !number::fits_whole(amount) {
                     Sort::Text
                 } else {
                     Sort::Money(currency.as_bytes().try_into().unwrap_or_default())
@@ -810,6 +841,10 @@ impl<W: Write> Book<W> {
                 place.widest = place.widest.max(wide(text));
             }
             if totals && !text.is_empty() {
+                let words = matches!(value, Value::Text(_) | Value::Link(..));
+                if !words && place.column.total != Some(Total::Count) {
+                    return Err(Wrong::Total);
+                }
                 adds.push((column, number::Add::Other));
             }
             if let Some(formula) = formula {
@@ -921,11 +956,12 @@ impl<W: Write> Book<W> {
         Ok(())
     }
 
-    /// Writes the row of totals; gives whether there is one.
-    fn totals(&mut self, open: &mut Open) -> Result<bool, Error> {
-        if open.places.iter().all(|p| p.column.total.is_none()) || open.rows == ROWS {
-            return Ok(false);
+    /// Writes the row of totals; gives their formulas, if there is one.
+    fn totals(&mut self, open: &mut Open) -> Result<Option<Vec<String>>, Error> {
+        if open.places.iter().all(|p| p.column.total.is_none()) {
+            return Ok(None);
         }
+        let mut formulas = Vec::new();
         let (first, last) = (open.head + 1, open.rows);
         let row = open.rows + 1;
         let digits = row.to_string();
@@ -978,7 +1014,7 @@ impl<W: Write> Book<W> {
                     Some(n) => {
                         let mut name = String::new();
                         for c in place.column.name.chars() {
-                            if matches!(c, '[' | ']' | '#' | '\'') {
+                            if matches!(c, '[' | ']' | '#' | '\'' | '@') {
                                 name.push('\'');
                             }
                             name.push(c);
@@ -987,9 +1023,13 @@ impl<W: Write> Book<W> {
                     }
                     None => format!("{0}{first}:{0}{last}", place.letters),
                 };
-                let _ = write!(self.text, "<f>SUBTOTAL({},", total.function());
-                characters(&of, &mut self.text);
-                self.text.extend_from_slice(b")</f>");
+                let formula = format!("SUBTOTAL({},{of})", total.function());
+                self.text.extend_from_slice(b"<f>");
+                characters(&formula, &mut self.text);
+                self.text.extend_from_slice(b"</f>");
+                formulas.push(formula);
+            } else {
+                formulas.push(String::new());
             }
             if let Some(value) = place.tally.of(total) {
                 let _ = write!(self.text, "<v>{value}</v>");
@@ -998,7 +1038,7 @@ impl<W: Write> Book<W> {
         }
         self.text.extend_from_slice(b"</row>");
         open.rows = row;
-        Ok(true)
+        Ok(Some(formulas))
     }
 
     /// Ends the sheet that is open.
@@ -1043,20 +1083,21 @@ impl<W: Write> Book<W> {
             self.text.extend_from_slice(b"</mergeCells>");
         }
         if width > 0 {
-            let places: Vec<Option<String>> = (0..width)
-                .map(|column| {
-                    let at = self
-                        .choices
-                        .iter()
-                        .position(|c| c.sheet == sheet && c.column == column)?;
-                    let of = letters(at);
-                    let many = self.choices.get(at)?.all.len();
-                    Some(format!("{CHOICES}!${of}$1:${of}${many}"))
-                })
-                .collect();
+            let mut at = open.choices;
+            let places = open.places.iter().map(|p| {
+                let many = p.column.choices.len();
+                let of = letters(at);
+                at += usize::from(many > 0);
+                (many > 0).then(|| format!("{CHOICES}!${of}$1:${of}${many}"))
+            });
+            let places: Vec<Option<String>> = places.collect();
             let columns: Vec<&Column> = open.places.iter().map(|p| &p.column).collect();
             // Rules go on below the last row, for people who add to it.
-            let to = if totals { end.max(head + 1) } else { ROWS };
+            let to = if totals.is_some() {
+                end.max(head + 1)
+            } else {
+                ROWS
+            };
             let rows = (head + 1, to);
             standing(options, &columns, rows, &mut self.looks, &mut self.text)
                 .and_then(|()| typing(&columns, rows, &places, &mut self.text))
@@ -1131,13 +1172,15 @@ impl<W: Write> Book<W> {
                 self.text,
                 "<tableParts count=\"1\"><tablePart r:id=\"{id}\"/></tableParts>"
             );
-            let mut label = Some(options.total.clone()).filter(|l| !l.is_empty() && totals);
+            let mut label =
+                Some(options.total.clone()).filter(|l| !l.is_empty() && totals.is_some());
+            let mut formulas = totals.iter().flatten();
             let columns: Vec<TableColumn> = open
                 .places
                 .iter()
                 .map(|p| TableColumn {
                     name: p.column.name.clone(),
-                    total: p.column.total.map(Total::name),
+                    total: p.column.total.and_then(|_| formulas.next().cloned()),
                     label: p.column.total.map_or_else(|| label.take(), |_| None),
                 })
                 .collect();
@@ -1145,7 +1188,7 @@ impl<W: Write> Book<W> {
             let area = (head, end.max(head + 1));
             parts.push((
                 format!("xl/tables/table{n}.xml"),
-                behind::table(n, area, &columns, totals && end > head),
+                behind::table(n, area, &columns, totals.is_some() && end > head),
                 format!("{SHEET}.table+xml"),
             ));
         }
@@ -1262,8 +1305,7 @@ impl<W: Write> Book<W> {
 
     pub fn finish(mut self) -> Result<W, Error> {
         // A workbook of which nothing is seen cannot be opened.
-        let seen = self.names.iter().position(|(_, hidden)| !hidden);
-        let seen = seen.ok_or(Error::NoSheet)?;
+        let seen = self.seen.ok_or(Error::NoSheet)?;
         self.close()?;
         if !self.choices.is_empty() {
             self.choices_sheet()?;
@@ -1313,11 +1355,7 @@ impl<W: Write> Book<W> {
 
     /// What people may choose from stands in a sheet nobody sees: in the rule itself there is room for 255 characters.
     fn choices_sheet(&mut self) -> Result<(), Error> {
-        let lists: Vec<Vec<String>> = self
-            .choices
-            .iter_mut()
-            .map(|c| std::mem::take(&mut c.all))
-            .collect();
+        let lists = std::mem::take(&mut self.choices);
         let options = SheetOptions {
             freeze: false,
             filter: false,
@@ -1334,7 +1372,6 @@ impl<W: Write> Book<W> {
                     .map(|l| l.get(n).map_or(Value::Empty, |s| Value::Text(s))),
             )?;
         }
-        self.choices.clear();
         self.close()
     }
 }
@@ -1346,6 +1383,34 @@ fn check(options: &SheetOptions, columns: &[Column]) -> Result<(), Error> {
         column,
         wrong,
     };
+    if options.titles.len() >= ROWS as usize - 4 {
+        return Err(Error::TooLarge(Limit::Rows));
+    }
+    if options
+        .header
+        .format
+        .as_deref()
+        .is_some_and(|f| !formats(f))
+    {
+        return Err(bad((0, Wrong::Format)));
+    }
+    for (n, column) in columns.iter().enumerate() {
+        if column.choices.len() > ROWS as usize {
+            return Err(Error::TooLarge(Limit::Rows));
+        }
+        let long = |t: &String| t.len() > TEXT && t.encode_utf16().count() > TEXT;
+        let format = column.style.format.as_deref();
+        let size = column.width.is_some_and(|w| !(0.0..=255.0).contains(&w));
+        for (is, wrong) in [
+            (column.choices.iter().any(long), Wrong::Long),
+            (format.is_some_and(|f| !formats(f)), Wrong::Format),
+            (size, Wrong::Size),
+        ] {
+            if is {
+                return Err(bad((n, wrong)));
+            }
+        }
+    }
     let all: Vec<&Column> = columns.iter().collect();
     let (rows, none) = ((2, ROWS), &mut Vec::new());
     standing(options, &all, rows, &mut Looks::new(), none).map_err(bad)?;
@@ -1449,25 +1514,15 @@ fn cover(
 }
 
 impl Total {
-    /// Its number for SUBTOTAL, which leaves out hidden rows.
+    /// Its number for SUBTOTAL, which leaves out what a filter hides. Those from 101 on leave out rows hidden by hand as well, so that
+    /// folding a group away would change the total.
     fn function(self) -> u8 {
         match self {
-            Self::Sum => 109,
-            Self::Average => 101,
-            Self::Count => 103,
-            Self::Least => 105,
-            Self::Most => 104,
-        }
-    }
-
-    /// Its name in a table.
-    fn name(self) -> &'static str {
-        match self {
-            Self::Sum => "sum",
-            Self::Average => "average",
-            Self::Count => "count",
-            Self::Least => "min",
-            Self::Most => "max",
+            Self::Sum => 9,
+            Self::Average => 1,
+            Self::Count => 3,
+            Self::Least => 5,
+            Self::Most => 4,
         }
     }
 }
@@ -1510,6 +1565,15 @@ fn paper(options: &SheetOptions, out: &mut Vec<u8>) {
         }
         out.extend_from_slice(b"</headerFooter>");
     }
+}
+
+/// Whether a cell can lead there.
+pub(crate) fn leads(to: &str) -> bool {
+    let safe = ["http://", "https://", "mailto:"].iter().any(|s| {
+        to.get(..s.len())
+            .is_some_and(|begin| begin.eq_ignore_ascii_case(s))
+    });
+    safe && to.encode_utf16().count() <= 2079
 }
 
 /// The sixteen bits a sheet remembers of its password (ISO/IEC 29500-4 14.7.1).
@@ -1567,9 +1631,8 @@ fn core(options: &WorkbookOptions) -> Vec<u8> {
     .into_bytes();
     for (name, text) in [("title", &options.title), ("creator", &options.creator)] {
         if let Some(text) = text {
-            let text: String = text.chars().filter(|c| allowed(*c)).collect();
             let _ = write!(out, "<dc:{name}>");
-            escape(&text, &mut out);
+            escape(text, &mut out);
             let _ = write!(out, "</dc:{name}>");
         }
     }

@@ -702,3 +702,320 @@ fn what_does_not_fit_is_an_error() {
     };
     assert_eq!(code(more), "too_large: rows");
 }
+
+/// The rows of the places in the brackets of a function.
+fn rows_of(formula: &str) -> Vec<u32> {
+    let inside = &formula[formula.find('(').unwrap() + 1..formula.len() - 1];
+    let mut all = Vec::new();
+    for place in inside
+        .split(',')
+        .filter(|p| p.starts_with(char::is_alphabetic))
+    {
+        let row = |p: &str| {
+            p.trim_start_matches(char::is_alphabetic)
+                .parse::<u32>()
+                .unwrap()
+        };
+        let (first, last) = place.split_once(':').unwrap_or((place, place));
+        all.extend(row(first)..=row(last));
+    }
+    all
+}
+
+/// Whichever groups are empty: a total has every line once, and no sum of a group.
+#[test]
+fn a_total_over_groups_is_of_their_lines_only() {
+    let rows = cells(&[
+        &["=COUNT(B3)", "=SUM(B3)"],
+        &["{{#groups}}{{name}}"],
+        &["{{#lines}}", "{{v.number}}", "{{/lines}}"],
+        &["{{name}}", "=SUM(B3)", "=SUBTOTAL(9,B3)", "{{/groups}}"],
+        &["all", "=SUM(B3)", "=SUBTOTAL(9,B3)", "=MAX(B3)"],
+    ]);
+    let book = Book {
+        rows: &rows,
+        ..Book::default()
+    };
+    let template = Template::open(&file(&book), &TemplateOptions::default()).unwrap();
+    assert_eq!(template.problems(), []);
+    for groups in [
+        &[1, 0][..],
+        &[0, 1],
+        &[0, 0],
+        &[],
+        &[2],
+        &[2, 0, 1],
+        &[0, 2, 0],
+        &[0, 0, 3],
+        &[3, 0, 0],
+        &[1, 1, 1],
+        &[0, 1, 0, 2, 0],
+    ] {
+        let mut all = List::new(["name", "lines"]);
+        for (n, count) in groups.iter().enumerate() {
+            let mut lines = List::new(["v"]);
+            for v in 0..*count {
+                lines.push([Data::Value("x".into(), Value::Int(v + 1))]);
+            }
+            all.push([format!("g{n}").into(), Data::from(lines)]);
+        }
+        let mut data = Record::new();
+        data.set("groups", all);
+        let out = template.fill(&data, Vec::new()).unwrap();
+        // One row for the name of a group, one for each line, one for the sum.
+        let mut row = 2;
+        let mut lines = Vec::new();
+        for count in groups {
+            lines.extend((0..*count as u32).map(|n| row + 1 + n));
+            row += *count as u32 + 2;
+        }
+        let formulas = formulas(&out, "xl/s1.xml");
+        let own = |at: &str| {
+            let begin = format!("{at}=");
+            let found = formulas.iter().find_map(|f| f.strip_prefix(&begin));
+            // Rows below the last are empty.
+            let mut rows = rows_of(found.unwrap_or_else(|| panic!("{at}: {formulas:?}")));
+            rows.retain(|r| *r < 1_000);
+            rows
+        };
+        for at in [
+            "A1".to_owned(),
+            "B1".into(),
+            format!("B{row}"),
+            format!("C{row}"),
+            format!("D{row}"),
+        ] {
+            // The name of a group stands in another column.
+            let mut rows = own(&at);
+            if !at.starts_with('C') {
+                rows.retain(|r| {
+                    lines.contains(r)
+                        || seen(&out, 0)
+                            .iter()
+                            .any(|s| s.starts_with(&format!("{r}: ")) && !s.contains("'g"))
+                });
+            }
+            assert_eq!(rows, lines, "{groups:?} {at}: {formulas:?}");
+        }
+    }
+}
+
+/// `=B2+A3` in a line goes on from the line before.
+#[test]
+fn a_balance_runs_from_line_to_line() {
+    let rows = |formula: &str| {
+        cells(&[
+            &["before", "100"],
+            &[
+                "{{#lines}}{{item}}",
+                formula,
+                "{{price.number}}",
+                "{{/lines}}",
+            ],
+            &["after", "=B2"],
+        ])
+    };
+    let made = |formula: &str| {
+        let rows = rows(formula);
+        let book = Book {
+            rows: &rows,
+            ..Book::default()
+        };
+        formulas(&fill(&book, 3), "xl/s1.xml")
+    };
+    assert_eq!(made("=B1+C2")[..3], ["B2=B1+C2", "B3=B2+C3", "B4=B3+C4"]);
+    assert_eq!(
+        made("=B$1+C2")[..3],
+        ["B2=B$1+C2", "B3=B$1+C3", "B4=B$1+C4"]
+    );
+    assert_eq!(
+        made("=SUM(C$2:C2)+B$1")[..3],
+        [
+            "B2=SUM(C$2:C2)+B$1",
+            "B3=SUM(C$2:C3)+B$1",
+            "B4=SUM(C$2:C4)+B$1"
+        ]
+    );
+    // Opened with what the line before was closed with.
+    let rows = cells(&[
+        &["", "", "100"],
+        &[
+            "{{#lines}}{{item}}",
+            "=C1",
+            "=B2+D2",
+            "{{price.number}}",
+            "{{/lines}}",
+        ],
+    ]);
+    let book = Book {
+        rows: &rows,
+        ..Book::default()
+    };
+    assert_eq!(
+        formulas(&fill(&book, 3), "xl/s1.xml"),
+        [
+            "B2=C1", "C2=B2+D2", "B3=C2", "C3=B3+D3", "B4=C3", "C4=B4+D4"
+        ]
+    );
+    // Something to reckon with above the lines is meant as it stands, as a part of a total is.
+    let shares = |above: &str, formula: &str| {
+        cells(&[
+            &["all", above],
+            &[
+                "{{#lines}}{{item}}",
+                "{{price.number}}",
+                formula,
+                "{{/lines}}",
+            ],
+        ])
+    };
+    for above in ["=SUM(B2:B2)", "7", "{{name}}"] {
+        let rows = shares(above, "=B2/B1");
+        let book = Book {
+            rows: &rows,
+            ..Book::default()
+        };
+        let made = formulas(&fill(&book, 2), "xl/s1.xml");
+        assert_eq!(made[made.len() - 2..], ["C2=B2/B1", "C3=B3/B1"]);
+    }
+    // Of a text nobody can tell: the head of the column, or the line before?
+    for (formula, place) in [("=IF(A2=A1,1,2)", "A1"), ("=SUM(A1:A2)", "A1:A2")] {
+        let rows = shares("7", formula);
+        let book = Book {
+            rows: &rows,
+            ..Book::default()
+        };
+        let template = Template::open(&file(&book), &TemplateOptions::default()).unwrap();
+        let problems: Vec<String> = template
+            .problems()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(problems, [format!("unclear: {place} in My data!C2")]);
+    }
+}
+
+/// A value behind a size is not a part of it, and `&` in a value is one that is printed.
+#[test]
+fn what_is_printed_around_the_pages_stays_what_it_is() {
+    let footer = |text: &str| {
+        let tail = format!("<headerFooter><oddFooter>{text}</oddFooter></headerFooter>");
+        let book = Book {
+            tail: &tail,
+            rows: &cells(&[&["x"]]),
+            ..Book::default()
+        };
+        let template = Template::open(&file(&book), &TemplateOptions::default()).unwrap();
+        let mut data = Record::new();
+        data.set("year", "2026").set("name", "B&B");
+        let out = template.fill(&data, Vec::new()).unwrap();
+        let sheet = part(&out, "xl/s1.xml");
+        let (_, rest) = sheet.split_once("<oddFooter>").unwrap();
+        rest.split_once("</oddFooter>").unwrap().0.to_owned()
+    };
+    assert_eq!(footer("&amp;C&amp;8{{year}}"), "&amp;C&amp;8 2026");
+    assert_eq!(
+        footer("&amp;C&amp;8{{name}} {{year}}"),
+        "&amp;C&amp;8B&amp;&amp;B 2026"
+    );
+    assert_eq!(footer("&amp;P/{{year}}"), "&amp;P/2026");
+}
+
+/// A value may be a formula with what it comes to; what a cell of a template has no room for is refused.
+#[test]
+fn a_value_brings_its_formula() {
+    let rows = cells(&[&["{{f.number}}", "{{t.number}}"]]);
+    let template = Template::open(
+        &file(&Book {
+            rows: &rows,
+            ..Book::default()
+        }),
+        &TemplateOptions::default(),
+    )
+    .unwrap();
+    let (five, text) = (Value::Int(5), Value::Text("a<b"));
+    let mut data = Record::new();
+    data.set(
+        "f",
+        Data::Value("5".into(), Value::Formula("=IFS(TRUE,2+3)", &five)),
+    );
+    data.set(
+        "t",
+        Data::Value("x".into(), Value::Formula("\"a<b\"", &text)),
+    );
+    let sheet = part(&template.fill(&data, Vec::new()).unwrap(), "xl/s1.xml");
+    assert!(
+        sheet.contains("<c r=\"A1\" s=\"1\"><f>_xlfn.IFS(TRUE,2+3)</f><v>5</v></c>"),
+        "{sheet}"
+    );
+    assert!(
+        sheet.contains("t=\"str\"><f>\"a&lt;b\"</f><v>a&lt;b</v></c>"),
+        "{sheet}"
+    );
+    data.set(
+        "t",
+        Data::Value("x".into(), Value::Link("x", "https://example.com")),
+    );
+    assert_eq!(
+        template.fill(&data, Vec::new()).unwrap_err().to_string(),
+        "bad_data: {{t.number}}"
+    );
+}
+
+/// What is wrong in a list says in which of its rows; nothing where a picture could be is nothing.
+#[test]
+fn bad_data_is_found() {
+    let rows = cells(&[
+        &["{{#groups}}{{#lines}}", "{{v}}", "{{/lines}}{{/groups}}"],
+        &["{{image:photo}}"],
+    ]);
+    let template = Template::open(
+        &file(&Book {
+            rows: &rows,
+            ..Book::default()
+        }),
+        &TemplateOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(template.problems(), []);
+    let mut groups = List::new(["lines"]);
+    for bad in [false, true] {
+        let mut lines = List::new(["v"]);
+        lines.push(["x"]);
+        lines.push([if bad {
+            Data::List(List::new(["y"]))
+        } else {
+            "x".into()
+        }]);
+        groups.push([lines]);
+    }
+    let mut data = Record::new();
+    data.set("photo", "").set("groups", groups);
+    let e = template.fill(&data, Vec::new()).unwrap_err().to_string();
+    assert_eq!(e, "bad_data: {{v}} in row 2, 2");
+    data.set("groups", List::new(["lines"]));
+    template.fill(&data, Vec::new()).unwrap();
+}
+
+/// Whoever puts both marks of a list into one cell with nothing between them means its row.
+#[test]
+fn a_list_of_nothing_in_a_cell_is_a_mistake() {
+    let rows = cells(&[
+        &["{{#lines}} {{/lines}}", "{{item}}"],
+        &["{{#lines}}{{item}}, {{/lines}}"],
+    ]);
+    let template = Template::open(
+        &file(&Book {
+            rows: &rows,
+            ..Book::default()
+        }),
+        &TemplateOptions::default(),
+    )
+    .unwrap();
+    let problems: Vec<String> = template
+        .problems()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(problems, ["crossed: {{#lines}} in My data!A1"]);
+}

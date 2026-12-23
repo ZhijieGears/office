@@ -2,8 +2,10 @@
 
 use std::io::{Read, Seek};
 
+use encoding_rs::Decoder;
+
 use crate::error::{Error, Limit};
-use crate::xml::{Tag, tag_end};
+use crate::xml::{Guide, Say, Tag, Whose, encoding, tag_end};
 use crate::zip::{Entry, Stream};
 
 const WINDOW: usize = 64 << 10;
@@ -27,9 +29,19 @@ pub(crate) struct Scan<R> {
     found: (usize, usize),
     /// The longest a tag or a text may be.
     most: usize,
+    guide: Guide,
+    /// For a part that is not in UTF-8: what makes that of it, and its bytes.
+    wide: Option<(Decoder, Vec<u8>)>,
+    ended: bool,
 }
 
 impl<R: Read + Seek> Scan<R> {
+    /// A row or cell whose name says no place, or that of another.
+    pub fn misnamed(&self, what: &str, name: &[u8]) -> Error {
+        let name = String::from_utf8_lossy(name);
+        Error::damaged(&format!("{}: {what} {name}", self.stream.name()))
+    }
+
     pub fn new(stream: Stream<R>, most: usize) -> Self {
         Self {
             stream,
@@ -38,19 +50,45 @@ impl<R: Read + Seek> Scan<R> {
             end: 0,
             found: (0, 0),
             most,
+            guide: Guide::default(),
+            wide: None,
+            ended: false,
         }
     }
 
-    pub fn open(&mut self, entry: &Entry) -> Result<(), Error> {
+    /// Goes to the beginning of a part.
+    pub fn open(&mut self, entry: &Entry, whose: Whose) -> Result<(), Error> {
         self.stream.open(entry)?;
         (self.at, self.end, self.found) = (0, 0, (0, 0));
-        // Only UTF-8 is read, which every program writes; the mark before it is no part of the text.
-        self.more()?;
-        while self.end < 3 && self.more()? {}
-        if self.window.starts_with(b"\xEF\xBB\xBF") {
+        self.guide = Guide::new(whose);
+        self.wide = None;
+        self.ended = false;
+        // Enough to see what it says of its encoding.
+        while self.end < 200 && self.more()? {}
+        // The mark before a text is no part of it.
+        if self.rest().starts_with(b"\xEF\xBB\xBF") {
             self.at = 3;
+        } else if let Some((encoding, mark)) = encoding(self.rest()) {
+            let raw = self.rest().get(mark..).unwrap_or_default().to_vec();
+            self.end = 0;
+            let mut decoder = encoding.new_decoder_without_bom_handling();
+            self.decode(&mut decoder, &raw, false);
+            self.wide = Some((decoder, raw));
         }
         Ok(())
+    }
+
+    /// Puts what the bytes stand for behind what is in memory.
+    fn decode(&mut self, decoder: &mut Decoder, raw: &[u8], last: bool) -> usize {
+        let need = decoder.max_utf8_buffer_length(raw.len());
+        let need = self.end + need.unwrap_or(raw.len() * 3);
+        if self.window.len() < need {
+            self.window.resize(need, 0);
+        }
+        let room = self.window.get_mut(self.end..).unwrap_or_default();
+        let (_, _, got, _) = decoder.decode_to_utf8(raw, room, last);
+        self.end += got;
+        got
     }
 
     /// Gets more bytes behind those not looked at yet; false at the end of the part.
@@ -67,6 +105,23 @@ impl<R: Read + Seek> Scan<R> {
             }
             self.window.resize(self.end * 2, 0);
         }
+        if let Some((mut decoder, mut raw)) = self.wide.take() {
+            let mut got = 0;
+            let mut last = false;
+            // Half a letter gives nothing yet.
+            while got == 0 && !last {
+                raw.resize(WINDOW / 4, 0);
+                let read = self.stream.fill(&mut raw)?;
+                last = read == 0;
+                got = self.decode(&mut decoder, raw.get(..read).unwrap_or_default(), last);
+            }
+            self.wide = (!last).then_some((decoder, raw));
+            self.ended |= last;
+            return Ok(got > 0);
+        }
+        if self.ended {
+            return Ok(false);
+        }
         let room = self.window.get_mut(self.end..).unwrap_or_default();
         let got = self.stream.fill(room)?;
         self.end += got;
@@ -78,7 +133,37 @@ impl<R: Read + Seek> Scan<R> {
         self.window.get(self.at..self.end).unwrap_or_default()
     }
 
+    /// The next of what is to be read.
     pub fn next(&mut self) -> Result<Token, Error> {
+        loop {
+            let token = self.any()?;
+            if token != Token::Tag {
+                return Ok(token);
+            }
+            let tag = Tag(self
+                .window
+                .get(self.found.0..self.found.1)
+                .unwrap_or_default());
+            match self.guide.tag(tag) {
+                Say::Read => return Ok(token),
+                Say::Through => {}
+                Say::Over => {
+                    let mut deep = i32::from(!tag.empty());
+                    while deep > 0 {
+                        match self.any()? {
+                            Token::Tag if self.tag().closes() => deep -= 1,
+                            Token::Tag if !self.tag().empty() => deep += 1,
+                            Token::Tag | Token::Text | Token::Raw => {}
+                            Token::End => return Err(self.stream.damaged()),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The next, whatever it is.
+    fn any(&mut self) -> Result<Token, Error> {
         loop {
             let mut seen = 0;
             // Text up to the next tag.
@@ -154,10 +239,11 @@ impl<R: Read + Seek> Scan<R> {
         }
     }
 
-    /// What nearly every cell is, behind its tag: one text between `open` and `close`, with nothing else. False, and nothing is read,
+    /// What nearly every element is, behind its tag: one text between `open` and `close`, with nothing else. False, and nothing is read,
     /// where it is something else or the window ends before it does.
     pub fn between(&mut self, open: &[u8], close: &[u8]) -> bool {
-        let Some(inside) = self.rest().strip_prefix(open) else {
+        let inside = self.rest().strip_prefix(open);
+        let Some(inside) = inside.filter(|_| self.bare()) else {
             return false;
         };
         let Some(end) = memchr::memchr(b'<', inside) else {
@@ -169,7 +255,13 @@ impl<R: Read + Seek> Scan<R> {
         let from = self.at + open.len();
         self.found = (from, from + end);
         self.at = from + end + close.len();
+        self.guide.count(false);
         true
+    }
+
+    /// Whether elements can be known by their bytes, for they have no prefix.
+    pub fn bare(&self) -> bool {
+        self.guide.bare()
     }
 
     /// The next so many bytes, for parts that are not XML. None at the end of the part.
@@ -185,9 +277,12 @@ impl<R: Read + Seek> Scan<R> {
         Ok(Some(self.bytes()))
     }
 
-    /// Goes on behind so many bytes of `rest`.
-    pub fn pass(&mut self, bytes: usize) {
+    /// Goes on behind a tag that was read from `rest`, and is so long.
+    pub fn pass(&mut self, bytes: usize, opens: bool) {
         self.at = (self.at + bytes).min(self.end);
+        if opens {
+            self.guide.count(true);
+        }
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -217,6 +312,7 @@ impl<R: Read + Seek> Scan<R> {
                     && (prefix.is_empty() || prefix.len() > letters.len())
                 {
                     self.at += open;
+                    self.guide.jump();
                     return Ok(true);
                 }
             }

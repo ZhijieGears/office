@@ -6,6 +6,7 @@ use encoding_rs::{Decoder, DecoderResult, Encoding};
 
 use super::{Csv, Line, ReadOptions, Sheet, Slot, Source, detect};
 use crate::error::{Error, Limit};
+use crate::write::csv::between;
 
 const CHUNK: usize = 32 << 10;
 
@@ -62,7 +63,20 @@ impl<R: Read + Seek> Lines<R> {
         file.seek(SeekFrom::Start(0))?;
         let (encoding, start) =
             detect::encoding(&mut file, encoding.as_deref(), country.as_deref())?;
-        let quote = quote.filter(u8::is_ascii).unwrap_or(b'"');
+        let quote = quote.unwrap_or(b'"');
+        let escape = escape.unwrap_or(quote);
+        for (is, what) in [
+            (
+                delimiter.is_none_or(|d| between(d) && d != quote),
+                "delimiter",
+            ),
+            (quote.is_ascii_punctuation(), "quote"),
+            (escape.is_ascii_punctuation(), "escape"),
+        ] {
+            if !is {
+                return Err(Error::BadOption(what));
+            }
+        }
         let limits = &options.limits;
         let mut lines = Self {
             file,
@@ -73,9 +87,9 @@ impl<R: Read + Seek> Lines<R> {
             ended: false,
             text: String::new(),
             at: 0,
-            delimiter: delimiter.filter(u8::is_ascii).unwrap_or(0),
+            delimiter: delimiter.unwrap_or(0),
             quote,
-            escape: escape.filter(u8::is_ascii).unwrap_or(quote),
+            escape,
             lossy: *lossy,
             number: 0,
             line: 1,
@@ -112,10 +126,10 @@ impl<R: Read + Seek> Lines<R> {
         // Excel lets the first line say what stands between the columns: `sep=;`. It is no row.
         let mut said = self.text.bytes().skip(4);
         if self.text.starts_with("sep=")
-            && let Some(between) = said.next().filter(u8::is_ascii)
+            && let Some(said_between) = said.next().filter(|b| between(*b))
             && matches!(said.next(), Some(b'\r' | b'\n') | None)
         {
-            self.delimiter = between;
+            self.delimiter = said_between;
             self.at = 5;
             self.returned = self.text.as_bytes().get(5) == Some(&b'\r');
             self.at += usize::from(self.text.len() > 5);

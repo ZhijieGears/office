@@ -230,7 +230,8 @@ impl<R: Read + Seek> Page<R> {
     }
 }
 
-/// The workbook of Excel 2003 in XML: no archive, one element for everything.
+/// The workbook of Excel 2003 in XML: no archive, one element for everything. What is said counts only at its own depth: a note in a cell has
+/// a `Data` too, and what pivot tables keep has rows.
 fn xml_of_2003(text: &str, making: &mut Making) -> Result<Vec<Sheet>, Error> {
     let broken = || Error::damaged("");
     let bytes = text.as_bytes();
@@ -240,12 +241,18 @@ fn xml_of_2003(text: &str, making: &mut Making) -> Result<Vec<Sheet>, Error> {
     let mut words = String::new();
     let (mut wide, mut high) = (1, 1);
     let mut held = None;
+    let mut within = 0_usize;
     loop {
         match walk.next(bytes).ok_or_else(broken)? {
             Piece::Tag(span) => {
                 let tag = tag(bytes, span);
-                match (tag.local(), tag.closes()) {
-                    (b"Worksheet", false) => {
+                if tag.closes() {
+                    within = within.checked_sub(1).ok_or_else(broken)?;
+                }
+                let deep = within;
+                within += usize::from(!tag.closes() && !tag.empty());
+                match (deep, tag.local(), tag.closes()) {
+                    (1, b"Worksheet", false) => {
                         let name = tag.text(b"Name").unwrap_or_default();
                         names.push(Sheet {
                             name,
@@ -253,7 +260,18 @@ fn xml_of_2003(text: &str, making: &mut Making) -> Result<Vec<Sheet>, Error> {
                         });
                         making.sheet();
                     }
-                    (b"Row", false) => {
+                    (3, b"Visible", false) if !tag.empty() => {
+                        kind = Some(Vec::new());
+                        words.clear();
+                    }
+                    (3, b"Visible", true) => {
+                        kind = None;
+                        if let Some(sheet) = names.last_mut() {
+                            sheet.hidden =
+                                matches!(words.trim(), "SheetHidden" | "SheetVeryHidden");
+                        }
+                    }
+                    (3, b"Row", false) => {
                         if let Some(n) = tag.number(b"Index") {
                             making.row = n.clamp(1, 1 << 20) - 1;
                         }
@@ -262,8 +280,8 @@ fn xml_of_2003(text: &str, making: &mut Making) -> Result<Vec<Sheet>, Error> {
                             making.row += 1;
                         }
                     }
-                    (b"Row", true) => making.row += 1,
-                    (b"Cell", false) => {
+                    (3, b"Row", true) => making.row += 1,
+                    (4, b"Cell", false) => {
                         if let Some(n) = tag.number(b"Index") {
                             making.column = n.clamp(1, 16_384) - 1;
                         }
@@ -274,12 +292,12 @@ fn xml_of_2003(text: &str, making: &mut Making) -> Result<Vec<Sheet>, Error> {
                             making.cell(None, wide, high)?;
                         }
                     }
-                    (b"Cell", true) => making.cell(held.take(), wide, high)?,
-                    (b"Data", false) if !tag.empty() => {
+                    (4, b"Cell", true) => making.cell(held.take(), wide, high)?,
+                    (5, b"Data", false) if !tag.empty() => {
                         kind = Some(tag.get(b"Type").unwrap_or_default().to_vec());
                         words.clear();
                     }
-                    (b"Data", true) => {
+                    (5, b"Data", true) => {
                         let text = std::mem::take(&mut words);
                         held = match kind.take().as_deref() {
                             _ if text.is_empty() => None,
@@ -306,7 +324,8 @@ fn xml_of_2003(text: &str, making: &mut Making) -> Result<Vec<Sheet>, Error> {
                 words.push_str(&String::from_utf8_lossy(span.of(bytes)));
             }
             Piece::Text(_) | Piece::Raw(_) | Piece::Other(_) => {}
-            Piece::End => return Ok(names),
+            Piece::End if within == 0 => return Ok(names),
+            Piece::End => return Err(broken()),
         }
     }
 }

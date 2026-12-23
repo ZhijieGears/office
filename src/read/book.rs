@@ -10,16 +10,16 @@ use crate::error::{Error, Limit};
 use crate::formula::{self, Bit};
 use crate::kind::Kind;
 use crate::number;
-use crate::package::{self, Relation};
+use crate::package::{self, Relations};
 use crate::scan::{Scan, Token};
-use crate::xml::{self, digits};
+use crate::xml::{self, Whose, digits};
 use crate::zip::Directory;
 
 #[derive(Debug)]
 pub(crate) struct Book<R> {
     pub(super) scan: Scan<R>,
     pub(super) directory: Directory,
-    relations: Vec<Relation>,
+    relations: Relations,
     pub(super) common: Common,
     parts: Vec<String>,
     /// Number of the row read last.
@@ -49,7 +49,7 @@ impl<R: Read + Seek> Book<R> {
         let mut book = Self {
             scan,
             directory,
-            relations: Vec::new(),
+            relations: Relations::default(),
             common: Common::default(),
             parts: Vec::new(),
             row: 0,
@@ -63,21 +63,19 @@ impl<R: Read + Seek> Book<R> {
         };
         book.common.kind = kind;
         for (name, id, hidden) in book.names(&main)? {
-            // A sheet that is a chart has another kind of relation.
-            let part = relations
-                .iter()
-                .find(|r| r.id == id && r.kind == "worksheet" && !r.outside);
-            if let Some(part) = part {
+            let part = relations.get(&id);
+            let part = part.ok_or_else(|| Error::damaged(&main))?;
+            // One that is a chart, or a macro, has no rows.
+            if part.kind == "worksheet" && !part.outside {
                 book.common.sheets.push(Sheet { name, hidden });
                 book.parts.push(part.target.clone());
             }
         }
-        let of = |kind: &str| relations.iter().find(|r| r.kind == kind && !r.outside);
-        if let Some(part) = of("styles") {
-            book.styles(&part.target)?;
+        if let Some(part) = relations.first("styles") {
+            book.styles(part)?;
         }
-        if let Some(part) = of("sharedStrings") {
-            book.texts(&part.target, limits.texts)?;
+        if let Some(part) = relations.first("sharedStrings") {
+            book.texts(part, limits.texts)?;
         }
         book.relations = relations;
         book.go(&options.sheet)?;
@@ -86,7 +84,8 @@ impl<R: Read + Seek> Book<R> {
 
     fn names(&mut self, main: &str) -> Result<Vec<(String, String, bool)>, Error> {
         let entry = self.directory.find(main);
-        self.scan.open(entry.ok_or_else(|| Error::damaged(main))?)?;
+        self.scan
+            .open(entry.ok_or_else(|| Error::damaged(main))?, Whose::Same)?;
         let mut said = false;
         let mut all = Vec::new();
         loop {
@@ -103,8 +102,9 @@ impl<R: Read + Seek> Book<R> {
                             else {
                                 return Err(self.scan.stream.damaged());
                             };
-                            let seen = matches!(tag.get(b"state"), None | Some(b"visible"));
-                            all.push((name, id, !seen));
+                            let state = tag.get(b"state");
+                            let hidden = matches!(state, Some(b"hidden" | b"veryHidden"));
+                            all.push((name, id, hidden));
                         }
                         _ => {}
                     }
@@ -119,7 +119,7 @@ impl<R: Read + Seek> Book<R> {
         let Some(entry) = self.directory.find(part) else {
             return Ok(());
         };
-        self.scan.open(entry)?;
+        self.scan.open(entry, Whose::Same)?;
         let mut inside = false;
         loop {
             match self.scan.next()? {
@@ -151,7 +151,7 @@ impl<R: Read + Seek> Book<R> {
         let Some(entry) = self.directory.find(part) else {
             return Ok(());
         };
-        self.scan.open(entry)?;
+        self.scan.open(entry, Whose::Same)?;
         let texts = &mut self.common.shared.texts;
         // The places are kept as four bytes each.
         let most = most.min(u32::MAX as usize);
@@ -220,8 +220,7 @@ impl<R: Read + Seek> Book<R> {
 
     /// The first part the workbook has of a kind.
     pub fn related(&self, kind: &str) -> Option<String> {
-        let found = self.relations.iter().find(|r| r.kind == kind && !r.outside);
-        found.map(|r| r.target.clone())
+        self.relations.first(kind).map(str::to_owned)
     }
 
     fn start(&mut self) -> Result<(), Error> {
@@ -230,7 +229,8 @@ impl<R: Read + Seek> Book<R> {
             .get(self.common.current)
             .map_or("", String::as_str);
         let entry = self.directory.find(part);
-        self.scan.open(entry.ok_or_else(|| Error::damaged(part))?)
+        self.scan
+            .open(entry.ok_or_else(|| Error::damaged(part))?, Whose::Same)
     }
 
     /// Takes in what a sheet says besides its rows, from the tag just read.
@@ -269,7 +269,10 @@ impl<R: Read + Seek> Book<R> {
                     }
                     match tag.local() {
                         b"row" => {
-                            let number = tag.number(b"r").unwrap_or(self.row + 1);
+                            let number = match tag.get(b"r") {
+                                Some(r) => digits(r).ok_or_else(|| self.scan.misnamed("row", r))?,
+                                None => self.row + 1,
+                            };
                             self.row = number;
                             if tag.empty() {
                                 continue;
@@ -296,9 +299,12 @@ impl<R: Read + Seek> Book<R> {
 
     fn cells(&mut self, line: &mut Line) -> Result<(), Error> {
         let mut next = 0;
+        let row = self.row;
         loop {
-            if let Some((head, len)) = Head::usual(self.scan.rest()) {
-                self.scan.pass(len);
+            if let Some((head, len)) = Head::usual(self.scan.rest(), row)
+                && self.scan.bare()
+            {
+                self.scan.pass(len, !head.empty);
                 next = head.column + 1;
                 if !head.empty {
                     self.cell(line, head)?;
@@ -319,9 +325,8 @@ impl<R: Read + Seek> Book<R> {
                             for (name, value) in tag.attributes() {
                                 match name {
                                     b"r" => {
-                                        head.column = letters(value)
-                                            .ok_or_else(|| self.scan.stream.damaged())?
-                                            .0;
+                                        head.column = column(value, row)
+                                            .ok_or_else(|| self.scan.misnamed("cell", value))?;
                                     }
                                     b"t" => head.kind = Holds::of(value),
                                     b"s" => head.style = digits(value).unwrap_or(0),
@@ -346,23 +351,29 @@ impl<R: Read + Seek> Book<R> {
     fn cell(&mut self, line: &mut Line, head: Head) -> Result<(), Error> {
         let Head {
             column,
-            kind,
+            mut kind,
             style,
             empty: _,
         } = head;
         self.value.clear();
         // As nearly every program writes it; anything else is read tag by tag.
         let plain = match kind {
-            Holds::Text => self.scan.between(b"<is><t>", b"</t></is></c>"),
-            Holds::Number | Holds::Shared | Holds::Bool | Holds::Error | Holds::Date => {
-                self.scan.between(b"<v>", b"</v></c>")
-            }
+            Holds::Inline => self.scan.between(b"<is><t>", b"</t></is></c>"),
+            Holds::Number
+            | Holds::Shared
+            | Holds::Text
+            | Holds::Bool
+            | Holds::Error
+            | Holds::Date => self.scan.between(b"<v>", b"</v></c>"),
         };
         if plain && !xml::unescape(self.scan.bytes(), &mut self.value) {
             return Err(self.scan.stream.damaged());
         }
+        // A text of its own, beside or instead of the value.
+        let mut own: Option<String> = None;
+        let mut valued = plain;
+        let mut inside = false;
         let mut wanted = Wanted::Nothing;
-        let mut inline = false;
         let mut formula = None;
         loop {
             if plain {
@@ -371,19 +382,28 @@ impl<R: Read + Seek> Book<R> {
             match self.scan.next()? {
                 Token::Tag => {
                     let tag = self.scan.tag();
+                    let opens = !tag.closes() && !tag.empty();
                     match (tag.local(), tag.closes()) {
-                        // A text of its own counts, not what stands beside it for old programs.
-                        (b"is", false) => {
-                            self.value.clear();
-                            inline = true;
+                        (b"is", closes) => {
+                            inside = opens;
+                            if !closes {
+                                own = Some(String::new());
+                            }
                         }
-                        (b"v", false) if inline => {}
-                        (b"v" | b"t", false) if !tag.empty() => wanted = Wanted::Value,
+                        // The last one counts.
+                        (b"v", false) => {
+                            self.value.clear();
+                            valued = true;
+                            if opens {
+                                wanted = Wanted::Value;
+                            }
+                        }
+                        (b"t", false) if inside && opens => wanted = Wanted::Own,
                         (b"f", false) if self.formulas => {
                             let shared = tag.get(b"t") == Some(b"shared");
                             let shared = shared.then(|| tag.number(b"si")).flatten();
                             formula = Some((shared, String::new()));
-                            if !tag.empty() {
+                            if opens {
                                 wanted = Wanted::Formula;
                             }
                         }
@@ -394,8 +414,10 @@ impl<R: Read + Seek> Book<R> {
                     }
                 }
                 token @ (Token::Text | Token::Raw) if wanted != Wanted::Nothing => {
-                    let to = match (&mut formula, wanted) {
-                        (Some((_, text)), Wanted::Formula) => text,
+                    let to = match (&mut formula, &mut own, wanted) {
+                        (Some((_, text)), _, Wanted::Formula) | (_, Some(text), Wanted::Own) => {
+                            text
+                        }
                         _ => &mut self.value,
                     };
                     let bytes = self.scan.bytes();
@@ -411,6 +433,11 @@ impl<R: Read + Seek> Book<R> {
                 Token::Text | Token::Raw => {}
                 Token::End => return Err(self.scan.stream.damaged()),
             }
+        }
+        // The type says which of the two is meant; if only one is there it is that.
+        if let Some(own) = own.filter(|_| kind == Holds::Inline || !valued) {
+            self.value = own;
+            kind = Holds::Inline;
         }
         if let Some((shared, text)) = formula {
             self.formula(line, column, shared, text)?;
@@ -430,7 +457,7 @@ impl<R: Read + Seek> Book<R> {
                 .filter(|n| (*n as usize) < self.common.shared.texts.ends.len())
                 .map(Slot::Shared)
                 .ok_or_else(|| self.scan.stream.damaged())?,
-            Holds::Text => {
+            Holds::Text | Holds::Inline => {
                 line.text.push_str(&self.value);
                 characters(&mut line.text, from);
                 let (a, b) = line.since(from);
@@ -515,6 +542,7 @@ impl<R: Read + Seek> Book<R> {
 enum Wanted {
     Nothing,
     Value,
+    Own,
     Formula,
 }
 
@@ -548,14 +576,16 @@ struct Head {
 
 impl Head {
     /// Reads the tag as nearly every program writes it, `<c r="B2" s="1" t="s">`, in one go, and gives its length. None where it is
-    /// written otherwise, or not all there yet.
-    fn usual(bytes: &[u8]) -> Option<(Self, usize)> {
+    /// written otherwise, or not all there yet, or of another row.
+    fn usual(bytes: &[u8], row: u32) -> Option<(Self, usize)> {
         let rest = bytes.strip_prefix(b"<c r=\"")?;
         let (column, mut rest) = letters(rest)?;
-        while let [b'0'..=b'9', more @ ..] = rest {
+        let mut number = 0_u32;
+        while let [b @ b'0'..=b'9', more @ ..] = rest {
+            number = number.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
             rest = more;
         }
-        rest = rest.strip_prefix(b"\"")?;
+        rest = rest.strip_prefix(b"\"").filter(|_| number == row)?;
         let mut head = Self {
             column,
             kind: Holds::Number,
@@ -601,7 +631,10 @@ impl Head {
 enum Holds {
     Number,
     Shared,
+    /// As a formula gives it.
     Text,
+    /// One of its own, not in `v` as all others are.
+    Inline,
     Bool,
     Error,
     Date,
@@ -611,13 +644,28 @@ impl Holds {
     fn of(kind: &[u8]) -> Self {
         match kind {
             b"s" => Self::Shared,
-            b"str" | b"inlineStr" => Self::Text,
+            b"str" => Self::Text,
+            b"inlineStr" => Self::Inline,
             b"b" => Self::Bool,
             b"e" => Self::Error,
             b"d" => Self::Date,
             _ => Self::Number,
         }
     }
+}
+
+/// The column a cell of a row is in, from 0, by its name: `B3`, or as one program writes it, `2_3`. None where that is no cell of this row:
+/// it could be meant for any place.
+pub(crate) fn column(name: &[u8], row: u32) -> Option<usize> {
+    let (column, rest) = match letters(name) {
+        Some((column, rest)) => (column, rest),
+        None => {
+            let at = name.iter().position(|b| *b == b'_')?;
+            let column = digits(name.get(..at)?).filter(|n| (1..=16_384).contains(n))?;
+            (column as usize - 1, name.get(at + 1..)?)
+        }
+    };
+    (digits(rest) == Some(row)).then_some(column)
 }
 
 /// The column the letters in front of a reference mean, from 0, and what is behind them.

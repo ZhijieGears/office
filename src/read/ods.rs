@@ -12,6 +12,7 @@ use crate::error::{Error, Limit};
 use crate::kind::Kind;
 use crate::number;
 use crate::scan::{Scan, Token};
+use crate::xml::Whose;
 use crate::xml::{self, Tag};
 use crate::zip::Directory;
 
@@ -123,7 +124,7 @@ impl<R: Read + Seek> Content<R> {
     fn start(&mut self) -> Result<(), Error> {
         let entry = self.directory.find(CONTENT);
         self.scan
-            .open(entry.ok_or_else(|| Error::damaged(CONTENT))?)
+            .open(entry.ok_or_else(|| Error::damaged(CONTENT))?, Whose::All)
     }
 
     pub fn go(&mut self, pick: &Pick) -> Result<(), Error> {

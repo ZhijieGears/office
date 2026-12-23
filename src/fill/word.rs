@@ -1,11 +1,13 @@
+use std::collections::{HashMap, HashSet};
+
 use super::Render;
 use super::data::{Data, Found, Scope};
-use super::mark::{self, Act, MILLIMETRE};
+use super::mark::{Act, MILLIMETRE};
 use super::marks::{Fault, Marks, Part as Where, Place};
 use crate::error::Error;
 use crate::picture::Size;
 use crate::tree::{Span, Tree, What};
-use crate::xml::{allowed, digits, escape};
+use crate::xml::{digits, escape};
 
 /// One step of writing a part. Everything between is copied as it stands.
 #[derive(Clone, Copy, Debug)]
@@ -61,6 +63,8 @@ struct Builder<'m> {
     /// How many steps there were when the last section ended.
     sealed: usize,
     page: u32,
+    /// What was looked at for content controls already.
+    free: HashSet<u32>,
 }
 
 const TWIP: f64 = 635.0;
@@ -96,6 +100,7 @@ pub(crate) fn compile(
         steps: Vec::new(),
         sealed: 0,
         page: 0,
+        free: HashSet::new(),
         tree,
     };
     b.page = *page.get_or_insert_with(|| b.width_of_page().unwrap_or(PAGE));
@@ -108,7 +113,7 @@ pub(crate) fn compile(
             b.marks.wrong(Fault::Crossed, open);
         }
     }
-    b.lower(0, false);
+    b.lower(0, false, b.page);
     let prefix = String::from_utf8(b.prefix).map_err(|_| Bad::Broken)?;
     Ok(Page {
         bytes: b.tree.bytes,
@@ -245,8 +250,10 @@ impl Builder<'_> {
             self.marks
                 .problem(Fault::Comment, "", self.nearest(place.as_ref()));
         }
-        for kid in self.tree.kids(id).to_vec() {
+        let mut kid = self.tree.kids(id).next().unwrap_or(0);
+        while kid != 0 {
             self.look(kid, place.clone());
+            kid = self.tree.next(kid);
         }
     }
 
@@ -260,7 +267,7 @@ impl Builder<'_> {
     /// The rows of a table or the cells of a row, also those inside content controls. Everything else is looked through for changes.
     fn rows(&mut self, id: u32, what: &[u8]) -> Vec<u32> {
         let mut all = Vec::new();
-        for kid in self.tree.kids(id).to_vec() {
+        for kid in self.tree.kids(id).collect::<Vec<_>>() {
             if self.is(kid, what) {
                 all.push(kid);
             } else if self.among(kid, &[b"sdt", b"sdtContent", b"customXml"]) {
@@ -305,25 +312,20 @@ impl Builder<'_> {
         if !all.contains("{{") {
             return Some(());
         }
-        let mut marks = Vec::new();
-        for spot in mark::find(&all, &self.marks.words) {
-            let shown = all.get(spot.at.clone()).unwrap_or_default();
-            if let Some(id) = self.marks.add(spot.said, shown, place.clone()) {
-                marks.push((spot.at, id));
-            }
-        }
-        let mut changed: Vec<(u32, Vec<Bit>)> = Vec::new();
+        let marks = self.marks.take(&all, &|| place.clone());
+        let mut changed: HashMap<u32, Vec<Bit>> = HashMap::new();
+        let mut runs: Vec<u32> = Vec::new();
         let mut from = 0;
+        // Marks and texts are both in order: those that ended before this text are done with.
+        let mut done = 0;
         for (id, text) in &texts {
             let to = from + text.len();
             let mut bits = Vec::new();
             let mut at = from;
-            let mut touched = false;
-            for (mark, number) in &marks {
-                if mark.end <= from || mark.start >= to {
-                    continue;
-                }
-                touched = true;
+            while marks.get(done).is_some_and(|(mark, _)| mark.end <= from) {
+                done += 1;
+            }
+            for (mark, number) in marks.iter().skip(done).take_while(|(m, _)| m.start < to) {
                 if mark.start > at {
                     bits.push(Bit::Text(all.get(at..mark.start)?.to_owned()));
                 }
@@ -332,23 +334,27 @@ impl Builder<'_> {
                 }
                 at = mark.end.min(to);
             }
+            // Nothing of it is in a mark.
+            let touched = at > from;
             if touched && at < to {
                 bits.push(Bit::Text(all.get(at..to)?.to_owned()));
             }
             if touched && let Some(id) = id {
-                changed.push((*id, bits));
+                let run = self.tree.up(*id);
+                if runs.last() != Some(&run) {
+                    runs.push(run);
+                }
+                changed.insert(*id, bits);
             }
             from = to;
         }
-        let mut runs: Vec<u32> = changed.iter().map(|(t, _)| self.tree.up(*t)).collect();
-        runs.dedup();
         for run in runs {
             self.rebuild(run, &mut changed);
         }
         Some(())
     }
 
-    fn rebuild(&mut self, run: u32, changed: &mut [(u32, Vec<Bit>)]) {
+    fn rebuild(&mut self, run: u32, changed: &mut HashMap<u32, Vec<Bit>>) {
         let What::Element(open, close) = self.tree.what(run) else {
             return;
         };
@@ -360,34 +366,32 @@ impl Builder<'_> {
         let head = self.tree.add(&head);
         let mut runs = Vec::new();
         let mut held = Vec::new();
-        for kid in self.tree.kids(run).to_vec() {
+        for kid in self.tree.kids(run).collect::<Vec<_>>() {
             if Some(kid) == props {
                 continue;
             }
-            let Some((_, bits)) = changed.iter_mut().find(|(t, _)| *t == kid) else {
+            let Some(bits) = changed.remove(&kid) else {
                 held.push(kid);
                 continue;
             };
-            for bit in bits.drain(..) {
+            for bit in bits {
                 match bit {
                     Bit::Text(text) => {
                         let mut bytes = Vec::new();
                         write_text(&text, &self.prefix, &mut bytes);
                         let span = self.tree.add(&bytes);
-                        held.push(self.tree.node(run, What::Bytes(span), Vec::new()));
+                        held.push(self.tree.node(run, What::Bytes(span)));
                     }
                     Bit::Mark(mark) => {
                         if !held.is_empty() {
-                            let kids = std::mem::take(&mut held);
-                            runs.push(self.tree.node(0, What::Element(head, close), kids));
+                            runs.push(self.run(head, close, &std::mem::take(&mut held)));
                         }
-                        let slot = Slot {
+                        let id = self.tree.node(0, What::Slot(self.slots.len() as u32));
+                        self.slots.push(Slot {
                             mark,
                             open: head,
                             close,
-                        };
-                        let id = self.tree.node(0, What::Slot(mark), Vec::new());
-                        self.slots.push(slot);
+                        });
                         self.marks.set_node(mark, id);
                         runs.push(id);
                     }
@@ -395,16 +399,22 @@ impl Builder<'_> {
             }
         }
         if !held.is_empty() {
-            runs.push(self.tree.node(0, What::Element(head, close), held));
+            runs.push(self.run(head, close, &held));
         }
         self.tree.replace(run, &runs);
         self.unbind(self.tree.up(run));
     }
 
+    fn run(&mut self, open: Span, close: Span, inside: &[u32]) -> u32 {
+        let run = self.tree.node(0, What::Element(open, close));
+        self.tree.set_kids(run, inside);
+        run
+    }
+
     /// Takes a content control off the data it shows: Word would put that in place of what is filled in.
     fn unbind(&mut self, from: u32) {
         let mut at = from;
-        while at != 0 {
+        while at != 0 && self.free.insert(at) {
             if self.is(at, b"sdt")
                 && let Some(props) = self.tree.child(at, b"sdtPr")
             {
@@ -442,40 +452,29 @@ impl Builder<'_> {
 
     /// Whether there is anything to see in an element.
     fn shows(&self, id: u32) -> bool {
-        self.tree
-            .kids(id)
-            .iter()
-            .any(|kid| match self.tree.what(*kid) {
-                What::Slot(_) | What::Section(_) => true,
-                What::Element(..) if self.is(*kid, b"r") => {
-                    self.tree.kids(*kid).iter().any(|k| !self.is(*k, b"rPr"))
-                }
-                What::Element(..) => self.is(*kid, b"sectPr") || self.shows(*kid),
-                What::Text(_) | What::Bytes(_) | What::Gone => false,
-            })
+        self.tree.kids(id).any(|kid| match self.tree.what(kid) {
+            What::Slot(_) | What::Section(_) => true,
+            What::Element(..) if self.is(kid, b"r") => {
+                self.tree.kids(kid).any(|k| !self.is(k, b"rPr"))
+            }
+            What::Element(..) => self.is(kid, b"sectPr") || self.shows(kid),
+            What::Text(_) | What::Bytes(_) | What::Gone => false,
+        })
     }
 
     /// Whether something stands on this side of a node, below another.
     fn beside(&self, id: u32, top: u32, before: bool) -> bool {
         let mut at = id;
         while at != top && at != 0 {
-            let up = self.tree.up(at);
-            let kids = self.tree.kids(up);
-            let here = kids.iter().position(|k| *k == at).unwrap_or(0);
-            let side = if before {
-                kids.get(..here)
-            } else {
-                kids.get(here + 1..)
-            };
-            let seen = side.unwrap_or_default().iter().any(|k| {
-                matches!(self.tree.what(*k), What::Slot(_) | What::Section(_))
-                    || self.is(*k, b"r")
-                    || self.shows(*k)
+            let seen = self.tree.beside(at, before).any(|k| {
+                matches!(self.tree.what(k), What::Slot(_) | What::Section(_))
+                    || self.is(k, b"r")
+                    || self.shows(k)
             });
             if seen {
                 return true;
             }
-            at = up;
+            at = self.tree.up(at);
         }
         false
     }
@@ -524,16 +523,9 @@ impl Builder<'_> {
         if !inline && !self.among(at, &BLOCKS) {
             return false;
         }
-        let kids = self.tree.kids(at).to_vec();
-        let place = |id| kids.iter().position(|k| *k == id);
-        let (Some(i), Some(j)) = (place(from), place(to)) else {
+        let Some(section) = self.tree.around(from, to, What::Section(open)) else {
             return false;
         };
-        let inside = kids.get(i..=j).unwrap_or_default().to_vec();
-        let section = self.tree.node(at, What::Section(open), inside);
-        let mut kids = kids;
-        kids.splice(i..=j, [section]);
-        self.tree.set_kids(at, kids);
         self.tree.remove(first);
         self.tree.remove(last);
         if !inline {
@@ -567,26 +559,16 @@ impl Builder<'_> {
         self.tree.replace(paragraph, &kept);
     }
 
-    /// How wide a picture may be at a place.
-    fn room(&self, id: u32) -> u32 {
-        let mut at = id;
-        while at != 0 {
-            if self.is(at, b"tc") {
-                let width = self
-                    .tree
-                    .child(at, b"tcPr")
-                    .and_then(|p| self.tree.child(p, b"tcW"))
-                    .map(|w| self.tree.tag(w))
-                    .filter(|w| w.get(b"type").is_none_or(|t| t == b"dxa"))
-                    .and_then(|w| w.number(b"w"));
-                if let Some(width) = width.filter(|w| *w > 300) {
-                    // Between the usual margins of a cell.
-                    return ((f64::from(width) - 216.0) * TWIP) as u32;
-                }
-            }
-            at = self.tree.up(at);
+    /// How wide a picture in a cell may be, if the cell says how wide it is.
+    fn room(&self, cell: u32) -> Option<u32> {
+        let props = self.tree.child(cell, b"tcPr")?;
+        let width = self.tree.tag(self.tree.child(props, b"tcW")?);
+        if width.get(b"type").is_some_and(|t| t != b"dxa") {
+            return None;
         }
-        self.page
+        let width = width.number(b"w").filter(|w| *w > 300)?;
+        // Between the usual margins of a cell.
+        Some(((f64::from(width) - 216.0) * TWIP) as u32)
     }
 
     fn put(&mut self, span: Span) {
@@ -604,23 +586,22 @@ impl Builder<'_> {
         self.steps.push(Step::Bytes(span));
     }
 
-    fn lower(&mut self, id: u32, repeated: bool) {
+    /// Puts together how it is written; `room` is how wide a picture may be there.
+    fn lower(&mut self, id: u32, repeated: bool, room: u32) {
         match self.tree.what(id) {
             What::Gone => {}
             What::Text(span) => self.put(span),
             What::Bytes(span) => {
                 self.put(span);
-                self.lower_kids(id, repeated);
+                self.lower_kids(id, repeated, room);
             }
-            What::Slot(mark) => {
-                let Some(slot) = self.slots.iter().find(|s| s.mark == mark).copied() else {
+            What::Slot(n) => {
+                let Some(Slot { mark, open, close }) = self.slots.get(n as usize).copied() else {
                     return;
                 };
                 let step = match self.marks.act(mark) {
-                    Some(Act::Picture(_)) => {
-                        Step::Picture(mark, slot.open, slot.close, self.room(id))
-                    }
-                    Some(Act::Text) => Step::Text(mark, slot.open, slot.close),
+                    Some(Act::Picture(_)) => Step::Picture(mark, open, close, room),
+                    Some(Act::Text) => Step::Text(mark, open, close),
                     _ => return,
                 };
                 self.steps.push(step);
@@ -629,7 +610,7 @@ impl Builder<'_> {
                 let at = self.steps.len();
                 self.steps.push(Step::Section(mark, 0));
                 let each = self.marks.act(mark) == Some(Act::Each);
-                self.lower_kids(id, repeated || each);
+                self.lower_kids(id, repeated || each, room);
                 self.sealed = self.steps.len();
                 let end = self.steps.len() as u32;
                 if let Some(step) = self.steps.get_mut(at) {
@@ -650,14 +631,14 @@ impl Builder<'_> {
                 } else {
                     self.put(open);
                 }
-                self.lower_kids(id, repeated);
+                let cell = self.is(id, b"tc").then(|| self.room(id)).flatten();
+                self.lower_kids(id, repeated, cell.unwrap_or(room));
                 if self.among(id, &NEEDY) {
-                    let last = self.tree.kids(id).iter().rev();
-                    let mut last = last.filter(|k| {
-                        matches!(self.tree.what(**k), What::Element(..) | What::Section(_))
-                            && !self.among(**k, &BOOKMARKS)
+                    let last = self.tree.kids_back(id).find(|k| {
+                        matches!(self.tree.what(*k), What::Element(..) | What::Section(_))
+                            && !self.among(*k, &BOOKMARKS)
                     });
-                    if !last.next().is_some_and(|k| self.is(*k, b"p")) {
+                    if !last.is_some_and(|k| self.is(k, b"p")) {
                         self.steps.push(Step::Paragraph);
                     }
                 }
@@ -666,9 +647,11 @@ impl Builder<'_> {
         }
     }
 
-    fn lower_kids(&mut self, id: u32, repeated: bool) {
-        for kid in self.tree.kids(id).to_vec() {
-            self.lower(kid, repeated);
+    fn lower_kids(&mut self, id: u32, repeated: bool, room: u32) {
+        let mut kid = self.tree.kids(id).next().unwrap_or(0);
+        while kid != 0 {
+            self.lower(kid, repeated, room);
+            kid = self.tree.next(kid);
         }
     }
 
@@ -748,17 +731,12 @@ const NEEDY: [&[u8]; 6] = [
 ];
 const BOOKMARKS: [&[u8]; 4] = [b"bookmarkStart", b"bookmarkEnd", b"permStart", b"permEnd"];
 
-/// A text as runs hold it; what XML cannot hold is left out.
+/// A text as runs hold it.
 fn write_text(text: &str, prefix: &[u8], out: &mut Vec<u8>) {
     out.push(b'<');
     out.extend_from_slice(prefix);
     out.extend_from_slice(b"t xml:space=\"preserve\">");
-    if text.chars().all(allowed) {
-        escape(text, out);
-    } else {
-        let kept: String = text.chars().filter(|c| allowed(*c)).collect();
-        escape(&kept, out);
-    }
+    escape(text, out);
     out.extend_from_slice(b"</");
     out.extend_from_slice(prefix);
     out.extend_from_slice(b"t>");
@@ -822,7 +800,7 @@ impl<'d> Render<'d> {
                         Found::Nothing | Found::Data(Data::None) => continue,
                         Found::Data(Data::Text(s) | Data::Value(s, _)) => s,
                         Found::Data(Data::Picture(_) | Data::Record(_) | Data::List(_))
-                        | Found::Value(_) => return Err(self.bad(mark)),
+                        | Found::Value(_) => return Err(self.bad(mark, scope)),
                     };
                     if text.is_empty() {
                         continue;
@@ -877,16 +855,16 @@ impl<'d> Render<'d> {
                         let inner = list.map(|l| scope.row(l, n));
                         let scope = inner.as_ref().unwrap_or(scope);
                         self.steps(zip, page, at..end, scope, first && n == 0, out)?;
-                        // Enough is left to see what the last paragraph is.
-                        if out.len() > super::FULL {
-                            let kept = out.len() - 1024;
-                            self.wrote(kept)?;
-                            zip.write(out.get(..kept).unwrap_or_default())?;
-                            out.drain(..kept);
-                        }
                     }
                     at = end;
                 }
+            }
+            // Enough is left to see what the last paragraph is.
+            if out.len() > super::FULL {
+                let kept = out.len() - 1024;
+                self.wrote(kept)?;
+                zip.write(out.get(..kept).unwrap_or_default())?;
+                out.drain(..kept);
             }
         }
         Ok(())

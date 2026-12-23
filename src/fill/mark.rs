@@ -67,10 +67,12 @@ pub(crate) fn find(text: &str, words: &Words) -> Vec<Spot> {
             .map_or(0, |t| t.len() - t.trim_start_matches('{').len());
         let at = from + open + extra;
         let inside = text.get(at + 2..).unwrap_or_default();
+        // No mark is longer: what is behind that need not be looked at for each beginning.
+        let inside = inside.get(..edge(inside, LONGEST + 2)).unwrap_or(inside);
         let end = inside.find("}}");
         // Another one begins before this one ends.
         let next = inside.find("{{").unwrap_or(usize::MAX);
-        match end.filter(|e| *e < next && *e <= LONGEST) {
+        match end.filter(|e| *e < next) {
             Some(end) => {
                 let to = at + 2 + end + 2;
                 all.push(Spot {
@@ -95,6 +97,12 @@ pub(crate) fn find(text: &str, words: &Words) -> Vec<Spot> {
         }
     }
     all
+}
+
+/// The last place up to `most` that does not cut a letter.
+fn edge(text: &str, most: usize) -> usize {
+    let whole = |at: &usize| text.is_char_boundary(*at);
+    (0..=most.min(text.len())).rev().find(whole).unwrap_or(0)
 }
 
 fn parse(text: &str, words: &Words) -> Option<Said> {

@@ -7,6 +7,7 @@ use crate::error::{Error, Limit};
 use crate::kind::Kind;
 use crate::package;
 use crate::scan::Scan;
+use crate::xml::Whose;
 use crate::zip::Directory;
 
 #[derive(Debug)]
@@ -137,7 +138,6 @@ impl<R: Read + Seek> Binary<R> {
             most_columns: limits.columns,
             held: Vec::new(),
         };
-        let of = |kind: &str| relations.iter().find(|r| r.kind == kind && !r.outside);
         let mut names = Vec::new();
         book.records(&main, |book, kind, bytes| {
             match kind {
@@ -160,17 +160,16 @@ impl<R: Read + Seek> Binary<R> {
             Some(())
         })?;
         for (id, sheet) in names {
-            let part = relations
-                .iter()
-                .find(|r| r.id == id && r.kind == "worksheet" && !r.outside);
-            if let Some(part) = part {
+            let part = relations.get(&id);
+            let part = part.ok_or_else(|| Error::damaged(&main))?;
+            if part.kind == "worksheet" && !part.outside {
                 book.common.sheets.push(sheet);
                 book.parts.push(part.target.clone());
             }
         }
-        if let Some(part) = of("styles") {
+        if let Some(part) = relations.first("styles") {
             let mut inside = false;
-            book.records(&part.target, |book, kind, bytes| {
+            book.records(part, |book, kind, bytes| {
                 match kind {
                     record::LOOKS => inside = true,
                     record::LOOKS_END => inside = false,
@@ -189,10 +188,10 @@ impl<R: Read + Seek> Binary<R> {
                 Some(())
             })?;
         }
-        if let Some(part) = of("sharedStrings") {
+        if let Some(part) = relations.first("sharedStrings") {
             let mut full = false;
             let most = limits.texts.min(u32::MAX as usize);
-            book.records(&part.target, |book, kind, bytes| {
+            book.records(part, |book, kind, bytes| {
                 if kind == record::TEXT && !full {
                     let texts = &mut book.common.shared.texts;
                     text(bytes, 1, &mut texts.all)?;
@@ -218,7 +217,7 @@ impl<R: Read + Seek> Binary<R> {
         let Some(entry) = self.directory.find(part) else {
             return Ok(());
         };
-        self.scan.open(entry)?;
+        self.scan.open(entry, Whose::All)?;
         let mut held = Vec::new();
         while let Some(kind) = self.record(&mut held)? {
             each(self, kind, &held).ok_or_else(|| self.scan.stream.damaged())?;
@@ -272,7 +271,8 @@ impl<R: Read + Seek> Binary<R> {
         }
         self.ahead = ahead;
         let entry = self.directory.find(&part);
-        self.scan.open(entry.ok_or_else(|| Error::damaged(&part))?)
+        self.scan
+            .open(entry.ok_or_else(|| Error::damaged(&part))?, Whose::All)
     }
 
     fn beside(&mut self, kind: u32, bytes: &[u8]) -> Option<()> {

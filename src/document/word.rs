@@ -9,7 +9,7 @@ use super::{
     Table, TableCell, TableRow, moment, show,
 };
 use crate::error::{Error, Limit};
-use crate::package::Relation;
+use crate::package::Relations;
 use crate::xml::Tag;
 
 /// What a style says that matters here; what it does not say comes from the one it is based on.
@@ -110,12 +110,14 @@ struct Making<'c, 'f> {
     options: DocumentOptions,
     styles: HashMap<String, Style>,
     lists: Lists,
-    relations: Vec<Relation>,
+    relations: Relations,
     /// Texts of the notes by whether they are at the end and their number, and their places once referred to.
     notes: HashMap<(bool, String), (String, Option<usize>)>,
     comments: HashMap<String, usize>,
-    /// Comments whose text is being gone through.
-    about: Vec<String>,
+    /// Comments whose text is being gone through, and where it begins in `said`.
+    about: HashMap<String, usize>,
+    /// The text since the first of them began.
+    said: String,
     fields: Vec<Field>,
     tracked: Vec<Tracked>,
     /// The last text belonged to the last change.
@@ -148,10 +150,11 @@ pub(super) fn read(
         options: *options,
         styles: HashMap::new(),
         lists: Lists::default(),
-        relations: Vec::new(),
+        relations: Relations::default(),
         notes: HashMap::new(),
         comments: HashMap::new(),
-        about: Vec::new(),
+        about: HashMap::new(),
+        said: String::new(),
         fields: Vec::new(),
         tracked: Vec::new(),
         flows: false,
@@ -191,21 +194,22 @@ pub(super) fn read(
     })?;
     making.document.blocks = all;
     for (kind, above) in [("header", true), ("footer", false)] {
-        for relation in relations.iter().filter(|r| r.kind == kind && !r.outside) {
-            let Some(bytes) = making.parts.read(&relation.target)? else {
+        let mut seen = HashSet::new();
+        for part in relations.of(kind) {
+            let Some(bytes) = making.parts.read(part)? else {
                 continue;
             };
-            making.relations = making.parts.relations(&relation.target)?;
+            making.relations = making.parts.relations(part)?;
             let mut inside = Vec::new();
             making.fields.clear();
-            making.blocks(&mut Walker::new(&bytes, &relation.target)?, &mut inside)?;
+            making.blocks(&mut Walker::new(&bytes, part)?, &mut inside)?;
             let text = plain(&inside);
             let all = if above {
                 &mut making.document.headers
             } else {
                 &mut making.document.footers
             };
-            if !text.is_empty() && !all.contains(&text) {
+            if !text.is_empty() && seen.insert(text.clone()) {
                 all.push(text);
             }
         }
@@ -317,10 +321,15 @@ impl Making<'_, '_> {
     }
 
     fn answers(&mut self, x: &mut Walker<'_>, ends: &[String]) -> Done {
-        let find = |id: Option<String>| {
-            ends.iter()
-                .position(|e| Some(e) == id.as_ref() && !e.is_empty())
-        };
+        // The first of a name counts.
+        let ends: HashMap<&str, usize> = ends
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, e)| !e.is_empty())
+            .map(|(n, e)| (e.as_str(), n))
+            .collect();
+        let find = |id: Option<String>| ends.get(id?.as_str()).copied();
         x.each(&mut |_, tag| {
             let at = find(tag.text(b"paraId"));
             let answers = find(tag.text(b"paraIdParent"));
@@ -380,7 +389,6 @@ impl Making<'_, '_> {
             }
             b"sdt" => self.control(x, &mut |making, x| making.more_blocks(x, out, held)),
             b"customXml" | b"smartTag" | b"sdtContent" => self.more_blocks(x, out, held),
-            b"AlternateContent" => choice(x, &mut |x| self.more_blocks(x, out, held)),
             _ => Ok(()),
         }
     }
@@ -476,8 +484,8 @@ impl Making<'_, '_> {
         if !self.there() {
             return Ok(());
         }
-        for about in &mut self.about {
-            about.push(' ');
+        if !self.about.is_empty() {
+            self.said.push(' ');
         }
         let (role, label) = self.role(&style, outline, list, level, &draft.text);
         self.parts.spend(label.len())?;
@@ -553,7 +561,7 @@ impl Making<'_, '_> {
             b"hyperlink" => {
                 let from = draft.text.len();
                 let outside = related(tag, b"id").and_then(|id| {
-                    let found = self.relations.iter().find(|r| r.id == id);
+                    let found = self.relations.get(&id);
                     found.map(|r| r.target.clone())
                 });
                 let anchor = tag.text(b"anchor").map(|a| format!("#{a}"));
@@ -594,21 +602,26 @@ impl Making<'_, '_> {
             }
             b"commentRangeStart" => {
                 let id = tag.text(b"id").unwrap_or_default();
-                // Only comments that are there; what they are about is kept with their number in front.
-                if self.comments.contains_key(&id) && self.about.len() < 100 {
-                    self.about.push(format!("{id}\0"));
+                if self.about.is_empty() {
+                    self.said.clear();
+                }
+                if self.comments.contains_key(&id) {
+                    self.about.entry(id).or_insert(self.said.len());
                 }
                 Ok(())
             }
             b"commentRangeEnd" => {
-                let id = format!("{}\0", tag.text(b"id").unwrap_or_default());
-                let at = self.about.iter().position(|a| a.starts_with(&id));
-                if let Some(about) = at.map(|at| self.about.remove(at)) {
-                    let at = self.comments.get(id.trim_end_matches('\0'));
-                    let comment = at.and_then(|at| self.document.comments.get_mut(*at));
-                    if let (Some(comment), Some(text)) = (comment, about.get(id.len()..)) {
-                        text.trim().clone_into(&mut comment.about);
-                    }
+                let id = tag.text(b"id").unwrap_or_default();
+                let from = self.about.remove(&id);
+                let text = from.and_then(|from| self.said.get(from..));
+                let text = text.unwrap_or_default().trim();
+                // Many may be about the same.
+                self.parts.spend(text.len())?;
+                let at = self.comments.get(&id);
+                if let Some(comment) = at.and_then(|at| self.document.comments.get_mut(*at))
+                    && from.is_some()
+                {
+                    text.clone_into(&mut comment.about);
                 }
                 Ok(())
             }
@@ -616,9 +629,6 @@ impl Making<'_, '_> {
                 let mut text = String::new();
                 math(x, &mut text)?;
                 self.push(draft, &text, Look::default())
-            }
-            b"AlternateContent" => {
-                choice(x, &mut |x| x.each(&mut |x, tag| self.inside(x, tag, draft)))
             }
             _ => Ok(()),
         }
@@ -716,9 +726,6 @@ impl Making<'_, '_> {
                 _ => Ok(()),
             })?,
             b"drawing" | b"pict" | b"object" => self.drawing(x, draft)?,
-            b"AlternateContent" => choice(x, &mut |x| {
-                x.each(&mut |x, tag| self.piece(x, tag, draft, look))
-            })?,
             _ => {}
         }
         Ok(())
@@ -820,8 +827,7 @@ impl Making<'_, '_> {
         if text.is_empty() || self.fields.iter().any(|f| !f.result) {
             return Ok(());
         }
-        // It is copied to all it belongs to.
-        self.parts.spend(text.len() * (1 + self.about.len()))?;
+        self.parts.spend(text.len())?;
         if let Some(tracked) = self.tracked.last() {
             if let Some(change) = self.document.changes.get_mut(tracked.change) {
                 change.text.push_str(text);
@@ -836,8 +842,8 @@ impl Making<'_, '_> {
             self.document.hidden = true;
             return Ok(());
         }
-        for about in &mut self.about {
-            about.push_str(text);
+        if !self.about.is_empty() {
+            self.said.push_str(text);
         }
         let from = draft.text.len();
         draft.text.push_str(text);
@@ -890,8 +896,8 @@ impl Making<'_, '_> {
                 b"relIds" => {
                     // A drawing of boxes and arrows, whose words are kept in a part of their own.
                     let id = related(tag, b"dm").unwrap_or_default();
-                    let found = self.relations.iter().find(|r| r.id == id && !r.outside);
-                    if let Some(part) = found.map(|r| r.target.clone()).filter(|_| self.there()) {
+                    let part = self.relations.part(&id).map(str::to_owned);
+                    if let Some(part) = part.filter(|_| self.there()) {
                         let words = self.parts.read(&part)?.unwrap_or_default();
                         if !words.is_empty() {
                             super::slides::diagram(&words, &part, &mut draft.beside)?;
@@ -910,7 +916,6 @@ impl Making<'_, '_> {
                         .extend(inside.into_iter().filter(|b| !empty(b)));
                     return Ok(());
                 }
-                b"AlternateContent" => return choice(x, &mut |x| self.shapes(x, draft, name)),
                 _ => {}
             }
             self.shapes(x, draft, name)
@@ -1116,17 +1121,6 @@ fn flush(held: &mut Option<Draft>, out: &mut Vec<Block>) {
         }
         out.append(&mut draft.beside);
     }
-}
-
-/// Of what is there for new programs and for old ones, the first.
-pub(super) fn choice(x: &mut Walker<'_>, f: &mut dyn FnMut(&mut Walker<'_>) -> Done) -> Done {
-    let mut taken = false;
-    x.each(&mut |x, tag| {
-        if matches!(tag.local(), b"Choice" | b"Fallback") && !std::mem::replace(&mut taken, true) {
-            return f(x);
-        }
-        Ok(())
-    })
 }
 
 /// A formula of mathematics in one line: `(a+b)/c`, `x^2`, `√(n)`.

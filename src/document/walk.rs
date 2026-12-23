@@ -2,7 +2,7 @@
 
 use crate::error::{Error, Limit};
 use crate::tree::{Piece, Walk, tag};
-use crate::xml::{self, Tag};
+use crate::xml::{self, Guide, Tag, Whose};
 
 /// Elements inside one another before a file is refused.
 const DEEPEST: u32 = 200;
@@ -14,6 +14,7 @@ pub(super) struct Walker<'b> {
     /// The element whose tag was just read has something in it that nobody took yet.
     waits: bool,
     deep: u32,
+    guide: Guide,
 }
 
 impl<'b> Walker<'b> {
@@ -34,6 +35,7 @@ impl<'b> Walker<'b> {
             part,
             waits: false,
             deep: 0,
+            guide: Guide::new(Whose::Office),
         };
         if bytes.starts_with(b"\xEF\xBB\xBF") {
             walker.walk.at = 3;
@@ -56,10 +58,11 @@ impl<'b> Walker<'b> {
         Error::damaged(self.part)
     }
 
+    /// The next of what is to be read.
     fn piece(&mut self) -> Result<Piece, Error> {
         self.walk
-            .next(self.bytes)
-            .ok_or_else(|| Error::damaged(self.part))
+            .own(self.bytes, &mut self.guide)
+            .ok_or_else(|| self.damaged())
     }
 
     /// Calls `f` for each element right inside the one whose tag was read. What it does not go into is passed over.

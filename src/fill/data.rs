@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use crate::write::Value;
 
@@ -71,10 +72,46 @@ impl<'a, T: Into<Data<'a>>> From<Option<T>> for Data<'a> {
     }
 }
 
+/// Names and their places: looked through while they are few, found by an index when they are many.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Names<'a> {
+    all: Vec<Cow<'a, str>>,
+    index: HashMap<Cow<'a, str>, usize>,
+}
+
+const FEW: usize = 16;
+
+impl<'a> Names<'a> {
+    /// The first of a name.
+    fn find(&self, name: &str) -> Option<usize> {
+        if self.all.len() > FEW {
+            self.index.get(name).copied()
+        } else {
+            self.all.iter().position(|n| n == name)
+        }
+    }
+
+    fn push(&mut self, name: Cow<'a, str>) {
+        self.all.push(name);
+        if self.all.len() > FEW {
+            // The first time all, then only the new one.
+            let from = if self.index.is_empty() {
+                0
+            } else {
+                self.all.len() - 1
+            };
+            for (n, name) in self.all.iter().enumerate().skip(from) {
+                self.index.entry(name.clone()).or_insert(n);
+            }
+        }
+    }
+}
+
 /// Fields by their names.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Record<'a> {
-    fields: Vec<(Cow<'a, str>, Data<'a>)>,
+    names: Names<'a>,
+    fields: Vec<Data<'a>>,
 }
 
 impl<'a> Record<'a> {
@@ -86,22 +123,24 @@ impl<'a> Record<'a> {
     /// Gives a field something to hold, in place of what it held.
     pub fn set(&mut self, name: impl Into<Cow<'a, str>>, data: impl Into<Data<'a>>) -> &mut Self {
         let (name, data) = (name.into(), data.into());
-        match self.fields.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, old)) => *old = data,
-            None => self.fields.push((name, data)),
+        if let Some(old) = self.names.find(&name).and_then(|n| self.fields.get_mut(n)) {
+            *old = data;
+        } else {
+            self.names.push(name);
+            self.fields.push(data);
         }
         self
     }
 
     fn get(&self, name: &str) -> Option<&Data<'a>> {
-        self.fields.iter().find(|(n, _)| n == name).map(|(_, d)| d)
+        self.fields.get(self.names.find(name)?)
     }
 }
 
 /// Rows that all have the same fields.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct List<'a> {
-    names: Vec<Cow<'a, str>>,
+    names: Names<'a>,
     cells: Vec<Data<'a>>,
     rows: usize,
 }
@@ -109,19 +148,20 @@ pub struct List<'a> {
 impl<'a> List<'a> {
     /// One without rows, by the names of its fields.
     pub fn new<S: Into<Cow<'a, str>>>(names: impl IntoIterator<Item = S>) -> Self {
-        Self {
-            names: names.into_iter().map(Into::into).collect(),
-            ..Self::default()
+        let mut list = Self::default();
+        for name in names {
+            list.names.push(name.into());
         }
+        list
     }
 
     /// Adds a row, in the order of the names. Fields left out hold nothing; more than there are names are not taken.
     pub fn push<D: Into<Data<'a>>>(&mut self, row: impl IntoIterator<Item = D>) {
         self.rows += 1;
-        let row = row.into_iter().map(Into::into).take(self.names.len());
-        self.cells.extend(row);
+        let width = self.names.all.len();
         self.cells
-            .resize_with(self.rows * self.names.len(), Data::default);
+            .extend(row.into_iter().map(Into::into).take(width));
+        self.cells.resize_with(self.rows * width, Data::default);
     }
 
     /// How many rows it has.
@@ -135,8 +175,8 @@ impl<'a> List<'a> {
     }
 
     fn get(&self, row: usize, name: &str) -> Option<&Data<'a>> {
-        let column = self.names.iter().position(|n| n == name)?;
-        self.cells.get(row * self.names.len() + column)
+        let column = self.names.find(name)?;
+        self.cells.get(row * self.names.all.len() + column)
     }
 }
 
@@ -202,6 +242,20 @@ impl<'s, 'd> Scope<'s, 'd> {
             }
         }
         None
+    }
+
+    /// The rows of the lists that are being filled in, from 1, the outermost first.
+    pub fn rows(&self) -> Vec<usize> {
+        let mut all = Vec::new();
+        let mut at = Some(self);
+        while let Some(scope) = at {
+            if let Level::Row(_, row) = scope.level {
+                all.push(row + 1);
+            }
+            at = scope.up;
+        }
+        all.reverse();
+        all
     }
 
     /// Follows a name; `number` is the word that asks for the value of what is before it, unless there is a field of that name.

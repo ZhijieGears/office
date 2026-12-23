@@ -20,6 +20,31 @@ pub(crate) struct Area {
     pub fixed: [bool; 4],
     /// Alone among the arguments of a function that adds up or counts.
     pub sums: Sums,
+    pub reach: Reach,
+    /// In a formula of a list, the whole list is meant and not its own row: `C$5:C$5`.
+    pub all: bool,
+}
+
+/// Which rows of a list are meant where a place in it is named, as far as that is known of the template.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// All between the first and the last.
+    #[default]
+    Whole,
+    /// Each copy by itself: between them stands what is not to be added again.
+    Apart,
+    /// A formula of the list itself that goes on from the row before: what the first and the last row of the place are.
+    Runs(End, End),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    /// Where it is for the row the formula is in.
+    Own,
+    /// Where it is for the first row of the list.
+    First,
+    /// The row above the list, and for all rows but its first the one before.
+    Before,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,46 +80,140 @@ impl Columns {
     }
 }
 
-/// What a place is to the function it is an argument of, if it stands alone there.
+/// What a place is to the function it is an argument of, if it stands alone there. To those that add up or count, a cell that is repeated
+/// means all of its repetitions, and one that is gone an empty one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Sums {
     #[default]
     No,
-    /// It adds up or counts: a cell that is repeated means all of its repetitions, and one that is gone an empty one.
+    /// It takes one place, or as many as others it is held against.
     One,
-    /// The same, and it takes as many places as there are.
+    /// The same, and it counts what is empty.
+    Blank,
+    /// It takes as many places as there are.
     Many,
+    /// The same, and it passes over cells that have such a function themselves.
+    Nested,
 }
 
-const MANY: [&str; 16] = [
+const NESTED: [&str; 2] = ["SUBTOTAL", "AGGREGATE"];
+const MANY: [&str; 36] = [
     "SUM",
-    "SUBTOTAL",
-    "AGGREGATE",
     "COUNT",
     "COUNTA",
     "AVERAGE",
+    "AVERAGEA",
     "MAX",
+    "MAXA",
     "MIN",
+    "MINA",
     "PRODUCT",
     "SUMSQ",
     "MEDIAN",
+    "MODE",
+    "MODE.SNGL",
     "STDEV",
     "STDEV.S",
     "STDEV.P",
+    "STDEVP",
+    "STDEVA",
+    "STDEVPA",
+    "VAR",
     "VAR.S",
     "VAR.P",
+    "VARP",
+    "VARA",
+    "VARPA",
+    "AVEDEV",
+    "DEVSQ",
+    "GEOMEAN",
+    "HARMEAN",
+    "SKEW",
+    "SKEW.P",
+    "KURT",
+    "GCD",
+    "LCM",
+    "NPV",
 ];
-const ONE: [&str; 4] = ["COUNTBLANK", "COUNTIF", "SUMIF", "AVERAGEIF"];
+const ONE: [&str; 30] = [
+    "COUNTIF",
+    "COUNTIFS",
+    "SUMIF",
+    "SUMIFS",
+    "AVERAGEIF",
+    "AVERAGEIFS",
+    "MAXIFS",
+    "MINIFS",
+    "SUMPRODUCT",
+    "LARGE",
+    "SMALL",
+    "PERCENTILE",
+    "PERCENTILE.INC",
+    "PERCENTILE.EXC",
+    "QUARTILE",
+    "QUARTILE.INC",
+    "QUARTILE.EXC",
+    "RANK",
+    "RANK.EQ",
+    "RANK.AVG",
+    "PERCENTRANK",
+    "PERCENTRANK.INC",
+    "PERCENTRANK.EXC",
+    "TRIMMEAN",
+    "IRR",
+    "CONCAT",
+    "TEXTJOIN",
+    "AND",
+    "OR",
+    "XOR",
+];
 
 fn sums(function: &str) -> Sums {
+    // Newer functions are kept with this before their names.
+    let function = match function.split_at_checked(6) {
+        Some((mark, name)) if mark.eq_ignore_ascii_case("_xlfn.") => name,
+        _ => function,
+    };
     let among = |all: &[&str]| all.iter().any(|f| f.eq_ignore_ascii_case(function));
-    if among(&MANY) {
+    if among(&NESTED) {
+        Sums::Nested
+    } else if among(&MANY) {
         Sums::Many
     } else if among(&ONE) {
         Sums::One
+    } else if among(&["COUNTBLANK"]) {
+        Sums::Blank
     } else {
         Sums::No
     }
+}
+
+/// Whether a formula is nothing but a SUBTOTAL or AGGREGATE, which others of its sort pass over.
+pub(crate) fn nested(formula: &str) -> bool {
+    let formula = formula.trim();
+    let Some((name, _)) = formula.split_once('(') else {
+        return false;
+    };
+    if sums(name) != Sums::Nested || !formula.ends_with(')') {
+        return false;
+    }
+    // Its brackets close at the end and not before.
+    let bytes = formula.as_bytes();
+    let (mut at, mut deep) = (name.len(), 0_u32);
+    while let Some(b) = bytes.get(at) {
+        match b {
+            b'"' | b'\'' => {
+                at = quoted(bytes, at, *b);
+                continue;
+            }
+            b'(' => deep += 1,
+            b')' if deep == 1 => return at + 1 == bytes.len(),
+            b')' => deep -= 1,
+            _ => {}
+        }
+        at += 1;
+    }
+    false
 }
 
 fn word(b: u8) -> bool {
@@ -185,6 +304,8 @@ fn area(bytes: &[u8], from: usize) -> Option<(Area, usize)> {
         range,
         fixed,
         sums: Sums::No,
+        reach: Reach::Whole,
+        all: false,
     };
     if let Some((c1, r1, [a, b], at)) = cell(bytes, from) {
         if bytes.get(at) == Some(&b':')
@@ -220,7 +341,21 @@ impl Area {
             range: false,
             fixed: [false; 4],
             sums: Sums::No,
+            reach: Reach::Whole,
+            all: false,
         }
+    }
+
+    /// The same columns of other rows.
+    pub fn at(&self, rows: (u32, u32)) -> Self {
+        let mut out = self.clone();
+        out.rows = rows;
+        if rows.0 != rows.1 && !out.range {
+            out.range = true;
+            let [a, b, _, _] = self.fixed;
+            out.fixed = [a, b, a, b];
+        }
+        out
     }
 
     pub fn write(&self, out: &mut String) {
@@ -460,26 +595,25 @@ pub(crate) fn shared(bits: &[Bit], down: i64, right: i64) -> Vec<Bit> {
         .collect()
 }
 
+fn escaped(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    escape(text, &mut bytes);
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
 /// Makes texts of all places that stay where they are, and puts texts together, ready for XML.
 pub(crate) fn settle(bits: Vec<Bit>, moves: &dyn Fn(&Area) -> bool) -> Vec<Bit> {
     let mut out: Vec<Bit> = Vec::new();
     for bit in bits {
         let text = match bit {
-            Bit::Area(area) if moves(&area) => {
+            Bit::Area(mut area) if moves(&area) => {
+                area.sheet = escaped(&area.sheet);
                 out.push(Bit::Area(area));
                 continue;
             }
-            Bit::Area(area) => area.written(),
-            Bit::Columns(whole) => {
-                let mut bytes = Vec::new();
-                escape(&whole.written(), &mut bytes);
-                String::from_utf8(bytes).unwrap_or_default()
-            }
-            Bit::Text(text) => {
-                let mut bytes = Vec::new();
-                escape(&text, &mut bytes);
-                String::from_utf8(bytes).unwrap_or(text)
-            }
+            Bit::Area(area) => escaped(&area.written()),
+            Bit::Columns(whole) => escaped(&whole.written()),
+            Bit::Text(text) => escaped(&text),
         };
         if let Some(Bit::Text(last)) = out.last_mut() {
             last.push_str(&text);
@@ -510,8 +644,8 @@ mod tests {
                     let of = a.of.map_or(String::new(), |n| format!("{n}:"));
                     let sums = match a.sums {
                         Sums::No => "",
-                        Sums::One => "?",
-                        Sums::Many => "+",
+                        Sums::One | Sums::Blank => "?",
+                        Sums::Many | Sums::Nested => "+",
                     };
                     format!("<{of}{}{sums}>", a.written())
                 }

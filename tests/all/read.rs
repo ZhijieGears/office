@@ -83,7 +83,7 @@ fn what_other_programs_write_is_read() {
 
 #[test]
 fn xml_is_read_as_xml_is_meant() {
-    let rows = r#"<!-- a > b --><x:row r="3" xmlns:x="m"><x:c r='B3' t="inlineStr"><x:is><x:t>a<![CDATA[<b>&]]>c</x:t><x:rPh><x:t>no</x:t></x:rPh></x:is></x:c><x:c t="s"
+    let rows = r#"<!-- a > b --><x:row r="3" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:c r='B3' t="inlineStr"><x:is><x:t>a<![CDATA[<b>&]]>c</x:t><x:rPh><x:t>no</x:t></x:rPh></x:is></x:c><x:c t="s"
       s="0"><x:v>1</x:v></x:c><x:c r="AA3" q=">"><x:f>"</x:f><x:v>1e2</x:v></x:c><x:c t="str"><x:v></x:v></x:c></x:row><row r="4" ht="3"/><row><c t="d"><v>2026-03-05T10:00:00Z</v></c><c t="d"><v>2026-03-05</v></c></row>"#;
     let texts = r#"<si/><si><r><t>on</t></r><r><t xml:space="preserve">e &#x4e2d;_x000A_</t></r><rPh sb="0"><t>x</t></rPh></si>"#;
     let got = read(book(rows, texts), &bare()).unwrap();
@@ -129,8 +129,6 @@ fn a_workbook_that_is_not_right_is_refused() {
     for bad in [
         "<row><c t=\"s\"><v>7</v></c></row>",
         "<row><c><v>abc</v></c></row>",
-        "<row><c r=\"1\"><v>1</v></c></row>",
-        "<row><c r=\"XFE1\"><v>1</v></c></row>",
         "<row><c t=\"str\"><v>&nbsp;</v></c></row>",
         "<row><c><v>1</v>",
         "<row><c r=\"A1",
@@ -139,6 +137,10 @@ fn a_workbook_that_is_not_right_is_refused() {
     ] {
         let sheet = book(bad, "");
         assert_eq!(code(sheet), "damaged: xl/s.xml", "{bad}");
+    }
+    for name in ["1", "XFE1", "A0", "a1b"] {
+        let sheet = book(&format!("<row><c r=\"{name}\"><v>1</v></c></row>"), "");
+        assert_eq!(code(sheet), format!("damaged: xl/s.xml: cell {name}"));
     }
     // One bit of a cell changed.
     let mut changed = book("<row><c><v>1234</v></c></row>", "");
@@ -371,7 +373,7 @@ fn pictures_are_given_with_their_cells() {
 #[test]
 fn pictures_of_wps_office_are_found() {
     let sheet = r#"<worksheet><sheetData><row r="2"><c r="B2" t="str"><f>_xlfn.DISPIMG(&quot;ID_7&quot;,1)</f><v>=DISPIMG("ID_7",1)</v></c></row></sheetData></worksheet>"#;
-    let images = r#"<etc:cellImages xmlns:etc="e"><etc:cellImage><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="ID_7" descr="nut"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic></etc:cellImage></etc:cellImages>"#;
+    let images = r#"<etc:cellImages xmlns:etc="http://www.wps.cn/officeDocument/2017/etCustomData" xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><etc:cellImage><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="ID_7" descr="nut"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic></etc:cellImage></etc:cellImages>"#;
     let related = r#"<Relationships><Relationship Id="rId1" Type="http://x/image" Target="media/image1.png"/></Relationships>"#;
     let book = r#"<workbook><sheets><sheet name="S" sheetId="1" r:id="a"/></sheets></workbook>"#;
     let sheets = r#"<Relationships><Relationship Id="a" Type="http://x/worksheet" Target="s.xml"/></Relationships>"#;

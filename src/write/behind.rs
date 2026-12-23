@@ -4,12 +4,54 @@ use std::io::Write;
 
 use super::{HEAD, MAIN, OFFICE, letters};
 use crate::picture::{Look as Picture, blip};
-use crate::xml::{allowed, escape};
+use crate::xml::escape;
 
 pub(crate) const SHEETS: &str =
     "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
 const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const CHART: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+/// What a sheet has behind its rules, in this order (ISO/IEC 29500-1 18.3.1.99).
+#[cfg(any(feature = "edit", feature = "template"))]
+const BEHIND: [&str; 24] = [
+    "hyperlinks",
+    "printOptions",
+    "pageMargins",
+    "pageSetup",
+    "headerFooter",
+    "rowBreaks",
+    "colBreaks",
+    "customProperties",
+    "cellWatches",
+    "ignoredErrors",
+    "smartTags",
+    "drawing",
+    "legacyDrawing",
+    "legacyDrawingHF",
+    "drawingHF",
+    "picture",
+    "oleObjects",
+    "controls",
+    "webPublishItems",
+    "tableParts",
+    "extLst",
+    // Controls and objects may stand there in several ways.
+    "AlternateContent",
+    "Choice",
+    "Fallback",
+];
+
+/// What stands behind an element.
+#[cfg(any(feature = "edit", feature = "template"))]
+pub(crate) fn behind(element: &str) -> &'static [&'static str] {
+    let at = BEHIND.iter().position(|b| *b == element);
+    at.and_then(|at| BEHIND.get(at + 1..)).unwrap_or_default()
+}
+
+#[cfg(any(feature = "edit", feature = "template"))]
+pub(crate) fn is_among(names: &[&str], tag: crate::xml::Tag<'_>) -> bool {
+    names.iter().any(|n| n.as_bytes() == tag.local())
+}
+
 /// Units of Office files in a pixel.
 pub(crate) const PIXEL: u32 = 9525;
 
@@ -246,8 +288,7 @@ pub(crate) fn chart(chart: &Chart, range: &Range<'_>) -> Vec<u8> {
         out.extend_from_slice(b"<c:autoTitleDeleted val=\"1\"/>");
     } else {
         out.extend_from_slice(b"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz=\"1400\" b=\"0\"/></a:pPr><a:r><a:rPr sz=\"1400\" b=\"0\"/><a:t>");
-        let title: String = chart.title.chars().filter(|c| allowed(*c)).collect();
-        escape(&title, &mut out);
+        escape(&chart.title, &mut out);
         out.extend_from_slice(b"</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>");
     }
     let legend = if chart.values.len() > 1 || kind == ChartKind::Pie {
@@ -326,10 +367,10 @@ pub(crate) fn boxes(block: u32, notes: &[Note]) -> (Vec<u8>, u32) {
 
 pub(crate) const BOX: &str = "<v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\"><v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>";
 
-/// A column of a table: its name, and the function and label of its total.
+/// A column of a table: its name, and the formula and label of its total.
 pub(crate) struct TableColumn {
     pub name: String,
-    pub total: Option<&'static str>,
+    pub total: Option<String>,
     pub label: Option<String>,
 }
 
@@ -358,13 +399,21 @@ pub(crate) fn table(n: usize, area: (u32, u32), columns: &[TableColumn], totals:
         let _ = write!(out, "<tableColumn id=\"{}\" name=\"", id + 1);
         name(&column.name, &mut out);
         out.push(b'"');
-        if let Some(total) = column.total {
-            let _ = write!(out, " totalsRowFunction=\"{total}\"");
+        // The functions a table has a name for leave out rows hidden by hand.
+        let total = column.total.as_deref().filter(|t| totals && !t.is_empty());
+        if total.is_some() {
+            out.extend_from_slice(b" totalsRowFunction=\"custom\"");
         }
         if let Some(label) = &column.label {
             out.extend_from_slice(b" totalsRowLabel=\"");
             name(label, &mut out);
             out.push(b'"');
+        }
+        if let Some(total) = total {
+            out.extend_from_slice(b"><totalsRowFormula>");
+            super::characters(total, &mut out);
+            out.extend_from_slice(b"</totalsRowFormula></tableColumn>");
+            continue;
         }
         out.extend_from_slice(b"/>");
     }

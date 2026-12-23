@@ -4,7 +4,7 @@ use jiff::SignedDuration;
 use jiff::civil::{date, datetime, time};
 use office::{Column, Header, Kind, Pick, ReadOptions, Value, WorkbookOptions, Writer};
 
-use crate::common::{open, rows};
+use crate::common::{open, part, rows};
 
 fn sample() -> Vec<u8> {
     let options = WorkbookOptions {
@@ -165,4 +165,229 @@ fn many_rows_are_all_there() {
             format!("{}: {n} | '第 {n} 行 {}", n + 2, "x".repeat(n % 50))
         );
     }
+}
+
+fn one(columns: Vec<Column>, rows: &[&[Value<'_>]]) -> Result<Vec<u8>, String> {
+    let mut w = Writer::workbook(Vec::new(), &WorkbookOptions::default()).unwrap();
+    w.sheet("S", columns).map_err(|e| e.to_string())?;
+    for row in rows {
+        w.row(row.iter().copied()).map_err(|e| e.to_string())?;
+    }
+    w.finish().map_err(|e| e.to_string())
+}
+
+fn sheet_of(file: &[u8]) -> String {
+    part(file, "xl/worksheets/sheet1.xml")
+}
+
+/// A number of which a workbook keeps all is one, however long it is written; what it cannot keep is a text, and never left out of a total.
+#[test]
+fn large_amounts_count() {
+    let whole = [
+        Value::Money(1_000_000_000_000_000, "IDR"),
+        Value::Int(1_000_000_000_000_000),
+        Value::Int(-9_000_000_000_000_000_000),
+        Value::Number("1000000000000000.00"),
+        Value::Number("0.00000000000000000012500"),
+        Value::Money(123_456_789_012_345_000, "KWD"),
+    ];
+    let sum = || Column::new("a").total(office::Total::Sum);
+    for value in whole {
+        let sheet = sheet_of(&one(vec![sum()], &[&[value]]).unwrap());
+        assert!(
+            sheet.contains("<c r=\"A2\"") && sheet.matches("inlineStr").count() == 1,
+            "{value:?} {sheet}"
+        );
+    }
+    let sheet = sheet_of(&one(vec![sum()], &[&[whole[0]], &[Value::Number("1.5")]]).unwrap());
+    assert!(
+        sheet.contains("<f>SUBTOTAL(9,A2:A3)</f><v>10000000000001.5</v>"),
+        "{sheet}"
+    );
+    for value in [
+        Value::Int(1_234_567_890_123_456),
+        Value::Number("0.1234567890123456"),
+        Value::Money(i64::MIN, "EUR"),
+        Value::Date(date(1899, 1, 1)),
+    ] {
+        assert_eq!(
+            one(vec![sum()], &[&[value]]).unwrap_err(),
+            "bad_value: total in row 2, column 0"
+        );
+        one(
+            vec![Column::new("a").total(office::Total::Count)],
+            &[&[value]],
+        )
+        .unwrap();
+        one(vec![Column::new("a")], &[&[value]]).unwrap();
+    }
+    one(vec![sum()], &[&[Value::Text("n/a")], &[Value::Empty]]).unwrap();
+}
+
+/// Folding a group away is no filter: the total stays what it is.
+#[test]
+fn totals_count_rows_that_are_hidden_by_hand() {
+    for table in [false, true] {
+        let mut w = Writer::workbook(Vec::new(), &WorkbookOptions::default()).unwrap();
+        let options = office::SheetOptions {
+            table,
+            ..office::SheetOptions::from("S")
+        };
+        use office::Total::{Average, Count, Least, Most, Sum};
+        let columns = [Sum, Average, Count, Least, Most].map(|t| Column::new(t_name(t)).total(t));
+        w.sheet(options, columns.into()).unwrap();
+        let hidden = office::RowOptions {
+            hidden: true,
+            ..office::RowOptions::default()
+        };
+        w.row_with(&hidden, [Value::Int(3); 5]).unwrap();
+        w.row([Value::Int(4); 5]).unwrap();
+        let file = w.finish().unwrap();
+        let sheet = sheet_of(&file);
+        for (n, value) in [(9, "7"), (1, "3.5"), (3, "2"), (5, "3"), (4, "4")] {
+            let (_, rest) = sheet
+                .split_once(&format!("<f>SUBTOTAL({n},"))
+                .unwrap_or_else(|| panic!("{sheet}"));
+            assert!(
+                rest.split_once("</f>")
+                    .unwrap()
+                    .1
+                    .starts_with(&format!("<v>{value}</v>")),
+                "{n} {rest}"
+            );
+        }
+        if table {
+            let table = part(&file, "xl/tables/table1.xml");
+            assert!(
+                table.contains("totalsRowFunction=\"custom\"")
+                    && table
+                        .contains("<totalsRowFormula>SUBTOTAL(9,Table1[Sum])</totalsRowFormula>"),
+                "{table}"
+            );
+        }
+    }
+}
+
+fn t_name(total: office::Total) -> &'static str {
+    match total {
+        office::Total::Sum => "Sum",
+        office::Total::Average => "Average",
+        office::Total::Count => "Count",
+        office::Total::Least => "Least",
+        office::Total::Most => "Most",
+    }
+}
+
+/// The last row is a total where one is asked for, and there is no row behind the last.
+#[test]
+fn a_sheet_that_is_full_says_so() {
+    let options = WorkbookOptions {
+        level: 1,
+        ..WorkbookOptions::default()
+    };
+    for (column, fit) in [
+        (Column::new("a"), 1_048_575),
+        (Column::new("a").total(office::Total::Sum), 1_048_574),
+    ] {
+        let mut w = Writer::workbook(Vec::new(), &options).unwrap();
+        w.sheet("S", vec![column]).unwrap();
+        for _ in 0..fit {
+            w.row([Value::Int(1)]).unwrap();
+        }
+        assert_eq!(
+            w.row([Value::Int(1)]).unwrap_err().to_string(),
+            "too_large: rows"
+        );
+        w.finish().unwrap();
+    }
+}
+
+#[test]
+fn newer_functions_are_written_as_excel_keeps_them() {
+    let column = Column::new("a").check(office::Check::Formula("IFS(A{row}>1,TRUE)".into()));
+    let formula = Value::Formula("=XLOOKUP(1,B:B,C:C)&\"IFS(\"", &Value::Empty);
+    let sheet = sheet_of(&one(vec![column], &[&[formula]]).unwrap());
+    assert!(
+        sheet.contains("<f>_xlfn.XLOOKUP(1,B:B,C:C)&amp;\"IFS(\"</f>"),
+        "{sheet}"
+    );
+    assert!(
+        sheet.contains("<formula1>_xlfn.IFS(A2&gt;1,TRUE)</formula1>"),
+        "{sheet}"
+    );
+}
+
+/// What Excel would call a broken file is told when it is given.
+#[test]
+fn what_makes_a_file_broken_is_refused() {
+    for format in [
+        "0.0.0[",
+        "\"x",
+        "0;0;0;0;0",
+        "0\\",
+        "\u{1}0",
+        &"0".repeat(256),
+    ] {
+        assert_eq!(
+            one(vec![Column::new("a").format(format)], &[]).unwrap_err(),
+            "bad_value: format in row 0, column 0"
+        );
+        let style = office::Style {
+            format: Some(format.into()),
+            ..office::Style::default()
+        };
+        let styled = Value::Styled(&Value::Int(1), &style);
+        assert_eq!(
+            one(vec![Column::new("a")], &[&[styled]]).unwrap_err(),
+            "bad_value: format in row 2, column 0"
+        );
+    }
+    for format in [
+        "#,##0.00 \"€\";[Red]-#,##0.00 \\€",
+        "_-* #,##0_-;0;\"-\";@",
+        "[h]:mm",
+        "yyyy\"年\"m\"月\"",
+    ] {
+        one(vec![Column::new("a").format(format)], &[]).unwrap();
+    }
+    for width in [f64::NAN, f64::INFINITY, -1.0, 256.0] {
+        assert_eq!(
+            one(vec![Column::new("a").width(width)], &[]).unwrap_err(),
+            "bad_value: size in row 0, column 0"
+        );
+    }
+    for height in [f64::NAN, f64::INFINITY, -1.0] {
+        let mut w = Writer::workbook(Vec::new(), &WorkbookOptions::default()).unwrap();
+        w.sheet("S", vec![Column::new("a")]).unwrap();
+        let row = office::RowOptions {
+            height: Some(height),
+            ..office::RowOptions::default()
+        };
+        assert_eq!(
+            w.row_with(&row, [Value::Int(1)]).unwrap_err().to_string(),
+            "bad_value: size in row 2, column 0"
+        );
+        w.row(["x"]).unwrap();
+        w.finish().unwrap();
+    }
+    let table = office::SheetOptions {
+        table: true,
+        ..office::SheetOptions::from("S")
+    };
+    let mut w = Writer::workbook(Vec::new(), &WorkbookOptions::default()).unwrap();
+    assert_eq!(
+        w.sheet(table.clone(), vec![Column::new("x".repeat(300))])
+            .unwrap_err()
+            .code(),
+        "bad_name"
+    );
+    // Characters that mean something in a reference are told apart by a sign before them.
+    w.sheet(
+        table,
+        vec![Column::new("a@b#[c]'d").total(office::Total::Sum)],
+    )
+    .unwrap();
+    w.row([Value::Int(1)]).unwrap();
+    let sheet = sheet_of(&w.finish().unwrap());
+    assert!(sheet.contains("Table1[a'@b'#'[c']''d]"), "{sheet}");
 }

@@ -1,21 +1,23 @@
-use std::collections::HashMap;
+use std::cell::Cell as Once;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 
 use super::data::{Data, Found, Scope};
-use super::mark::{self, Act};
+use super::mark::Act;
 use super::marks::{Fault, Marks, Place};
-use super::rows::{self, Block, Laid};
+use super::rows::{self, Block, Flat, Laid};
 use super::word::DRAWING;
 use super::{FULL, Render, blip};
 use crate::book::{Styles, Typed, typed};
 use crate::error::{Error, Limit, Wrong};
-use crate::formula::{self, Area, Bit, Sums};
+use crate::formula::{self, Area, Bit, End, Reach, Sums};
 use crate::picture::Size;
-use crate::read::letters as column_of;
+use crate::read::column as column_of;
 use crate::tree::{Piece as Token, Span, Tree, Walk, What, quoted, tag};
-use crate::write::{ROWS, TEXT, characters, letters};
-use crate::xml::digits;
-use crate::zip;
+use crate::write::behind::{behind, is_among};
+use crate::write::{LINKS, ROWS, TEXT, Value, characters, kept, letters};
+use crate::xml::{Guide, Whose, digits};
+use crate::zip::{self, key};
 
 /// One step of writing rows.
 #[derive(Clone, Copy, Debug)]
@@ -76,9 +78,8 @@ pub(crate) struct Sheet {
     head: Span,
     rows: Vec<Row>,
     pieces: Vec<Piece>,
-    formulas: Vec<(Vec<Bit>, Option<Area>)>,
+    formulas: Vec<Formula>,
     fills: Vec<Fill>,
-    block: Block,
     /// What stands behind the rows.
     tail: Tree,
     margins: Vec<(u32, Vec<Stretch>)>,
@@ -87,6 +88,15 @@ pub(crate) struct Sheet {
     pub pictured: bool,
     /// The part with its pictures, and whether it is there already.
     pub drawing: Option<(String, bool)>,
+}
+
+#[derive(Clone, Debug)]
+struct Formula {
+    bits: Vec<Bit>,
+    /// The cells it fills together, for one that does.
+    array: Option<Area>,
+    row: u32,
+    column: usize,
 }
 
 /// A stretch of a header or footer.
@@ -99,7 +109,6 @@ enum Stretch {
 /// A part that follows rows that move.
 #[derive(Clone, Debug)]
 pub(crate) struct Follower {
-    pub part: String,
     kind: Follows,
     sheet: Option<usize>,
     tree: Tree,
@@ -127,7 +136,198 @@ pub(crate) struct Book {
     pub sheets: Vec<Sheet>,
     pub followers: Vec<Follower>,
     pub shapes: Vec<Shapes>,
+    /// How the rows of each sheet go together.
+    grounds: Vec<Ground>,
+    names: HashMap<String, usize>,
+    /// The followers by the names of their parts.
+    parts: HashMap<String, usize>,
     from_1904: bool,
+}
+
+/// How the rows of a sheet go together, and which cells of those that are repeated have something in them.
+#[derive(Clone, Debug)]
+pub(crate) struct Ground {
+    block: Block,
+    /// By column, from 1, and row.
+    cells: Vec<(u32, u32)>,
+    /// How many before each of them are sums others pass over.
+    nested: Vec<u32>,
+    /// By row and column, what stands right above lists and is more than a text: something to reckon with, or a mark.
+    above: BTreeSet<(u32, u32)>,
+}
+
+/// A cell with something in it.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    /// From 1.
+    column: u32,
+    row: u32,
+    /// A sum that others pass over.
+    nested: bool,
+    /// Nothing but a text, without marks.
+    text: bool,
+}
+
+impl Ground {
+    fn new(mut block: Block, mut cells: Vec<Held>) -> Self {
+        let mut rows = HashSet::new();
+        block.each(&mut |b| {
+            if b.each {
+                rows.extend(b.first.saturating_sub(1)..b.begins());
+            }
+        });
+        let firm = cells.iter().filter(|c| !c.text && rows.contains(&c.row));
+        let above = firm.map(|c| (c.row, c.column)).collect();
+        cells.retain(|c| !block.chain((c.row, c.row)).is_empty());
+        cells.sort_unstable_by_key(|c| (c.column, c.row));
+        let mut before = 0;
+        let nested = cells.iter().map(|c| {
+            before += u32::from(c.nested);
+            before - u32::from(c.nested)
+        });
+        let mut nested: Vec<u32> = nested.collect();
+        nested.push(before);
+        Self {
+            block,
+            cells: cells.into_iter().map(|c| (c.column, c.row)).collect(),
+            nested,
+            above,
+        }
+    }
+
+    pub fn moves(&self) -> bool {
+        self.block.moves()
+    }
+
+    /// Whether anything in these columns stands in one of these rows, with or without sums others pass over.
+    fn holds(&self, columns: (u32, u32), rows: (u32, u32), nested: bool) -> bool {
+        let mut column = columns.0;
+        loop {
+            let from = self.cells.partition_point(|c| *c < (column, rows.0));
+            let Some(next) = self.cells.get(from).filter(|c| c.0 <= columns.1) else {
+                return false;
+            };
+            if next.0 > column {
+                column = next.0;
+                continue;
+            }
+            let to = self.cells.partition_point(|c| *c <= (column, rows.1));
+            let sums = |n: usize| self.nested.get(n).copied().unwrap_or(0) as usize;
+            let passed = if nested { 0 } else { sums(to) - sums(from) };
+            if to - from > passed {
+                return true;
+            }
+            column += 1;
+        }
+    }
+}
+
+/// Which columns the formulas of a row take from, in that row and the one before.
+struct Leans {
+    from: BTreeMap<u32, Vec<(u32, u32)>>,
+    /// How many more may be looked at.
+    left: usize,
+}
+
+impl Leans {
+    /// Whether what stands in one of these columns depends on a cell of the row. None where that takes too long to find out.
+    fn on(&mut self, columns: (u32, u32), column: u32) -> Option<bool> {
+        let mut open = vec![columns];
+        let mut seen = HashSet::new();
+        while let Some((from, to)) = open.pop() {
+            if (from..=to).contains(&column) {
+                return Some(true);
+            }
+            for (next, more) in self.from.range(from..=to) {
+                self.left = self.left.checked_sub(1)?;
+                if seen.insert(*next) {
+                    open.extend(more);
+                }
+            }
+        }
+        Some(false)
+    }
+}
+
+/// Finds out which rows of lists a place in a formula means. `own` are the blocks the formula is in, if the place is in the same sheet, and
+/// `on` says whether what stands in some columns of its row depends on it. False where that cannot be said.
+///
+/// The row above a list may be meant as it stands, as the head of a group is, or as the line before. It is the line before for a formula that
+/// goes on from itself, by one step (a balance in D: `=D4+C5`) or by several (opened with `=E4`, closed in E with `=D5+C5`). It is the row
+/// above if something to reckon with stands there. Of a mere text nobody can tell.
+fn reach(
+    ground: &Ground,
+    own: &[&Block],
+    on: &mut dyn FnMut((u32, u32)) -> Option<bool>,
+    area: &mut Area,
+) -> bool {
+    let mut own = own;
+    if let Some(at) = own.iter().rposition(|b| b.each)
+        && let Some(list) = own.get(at)
+    {
+        let begins = list.begins();
+        // The row above the list, or what stood between and only had marks.
+        let above = |row: u32| row + 1 >= list.first && row < begins;
+        let inside = |row: u32| (begins..=list.last).contains(&row);
+        let [_, first, _, last] = area.fixed;
+        let (from, to) = area.rows;
+        if above(to) && !first && !last {
+            let columns = area.columns.unwrap_or((1, COLUMNS));
+            match on(columns) {
+                Some(true) => {
+                    area.reach = Reach::Runs(End::Before, End::Before);
+                    return above(from);
+                }
+                Some(false) => {}
+                None => return false,
+            }
+            let there = |row| {
+                ground
+                    .above
+                    .range((row, columns.0)..=(row, columns.1))
+                    .next()
+            };
+            if !(from.max(list.first - 1)..=to).any(|row| there(row).is_some()) {
+                return false;
+            }
+        } else if first && !last {
+            // From a fixed row on: it grows from row to row.
+            let from = if inside(from) { End::First } else { End::Own };
+            let to = if above(to) { End::Before } else { End::Own };
+            if (from, to) != (End::Own, End::Own) && (to == End::Before || inside(area.rows.1)) {
+                area.reach = Reach::Runs(from, to);
+                return true;
+            }
+        } else if first && last {
+            if inside(from) && inside(to) {
+                area.all = true;
+                own = own.get(..at).unwrap_or_default();
+            }
+        } else if area.range && above(from) && !first {
+            return false;
+        }
+    }
+    if area.sums == Sums::No {
+        return true;
+    }
+    let chain = ground.block.chain(area.rows);
+    let shared = chain.iter().zip(own).take_while(|(a, b)| a.id == b.id);
+    let mut chain = chain.iter().skip(shared.count());
+    let Some(list) = chain.find(|b| b.each) else {
+        return true;
+    };
+    let columns = area.columns.unwrap_or((1, u32::MAX - 1));
+    let (from, to) = area.rows;
+    let between = [(list.first, from - 1), (to + 1, list.last)]
+        .into_iter()
+        .any(|rows| rows.0 <= rows.1 && ground.holds(columns, rows, area.sums != Sums::Nested));
+    match area.sums {
+        Sums::Many | Sums::Nested if between => area.reach = Reach::Apart,
+        Sums::Many | Sums::Nested | Sums::No => {}
+        Sums::One => return !between,
+        Sums::Blank => return from <= list.begins() && to >= list.ends(),
+    }
+    true
 }
 
 /// A picture that was put into a sheet.
@@ -155,12 +355,13 @@ pub(crate) type Broken = String;
 pub(crate) fn texts(bytes: Vec<u8>) -> Option<HashMap<u32, Tree>> {
     let mut all = HashMap::new();
     let mut walk = Walk::default();
+    let mut guide = Guide::new(Whose::Same);
     let mut n = 0;
     let mut from = 0;
     std::str::from_utf8(&bytes).ok()?;
     loop {
         let start = walk.at;
-        match walk.next(&bytes)? {
+        match walk.own(&bytes, &mut guide)? {
             Token::End => return Some(all),
             Token::Tag(span) => {
                 let t = tag(&bytes, span);
@@ -174,7 +375,7 @@ pub(crate) fn texts(bytes: Vec<u8>) -> Option<HashMap<u32, Tree>> {
                 if t.closes() {
                     let inside = bytes.get(from..start)?;
                     if memchr::memchr(b'{', inside).is_some() {
-                        let tree = Tree::parse(inside.to_vec())?;
+                        let tree = Tree::part(inside.to_vec(), &guide)?;
                         if runs(&tree)?
                             .iter()
                             .map(|r| r.text.as_str())
@@ -241,6 +442,7 @@ struct Line {
 /// Goes through the rows of a sheet one by one.
 struct Lines {
     walk: Walk,
+    guide: Guide,
     last: u32,
 }
 
@@ -249,10 +451,10 @@ impl Lines {
     fn next(&mut self, bytes: &[u8], line: &mut Line) -> Option<bool> {
         line.cells.clear();
         loop {
-            match self.walk.next(bytes)? {
+            match self.walk.own(bytes, &mut self.guide)? {
                 Token::Tag(span) => {
                     let t = tag(bytes, span);
-                    if t.local() == b"sheetData" {
+                    if t.local() == b"sheetData" && t.closes() {
                         return Some(false);
                     }
                     if t.local() != b"row" {
@@ -283,7 +485,7 @@ impl Lines {
     fn cells(&mut self, bytes: &[u8], line: &mut Line) -> Option<()> {
         let mut next = 0;
         loop {
-            let Token::Tag(span) = self.walk.next(bytes)? else {
+            let Token::Tag(span) = self.walk.own(bytes, &mut self.guide)? else {
                 if self.walk.at >= bytes.len() {
                     return None;
                 }
@@ -299,7 +501,7 @@ impl Lines {
                         ..Cell::default()
                     };
                     if let Some(r) = t.get(b"r") {
-                        cell.column = column_of(r)?.0;
+                        cell.column = column_of(r, line.number)?;
                     }
                     next = cell.column + 1;
                     let from = self.walk.at;
@@ -318,7 +520,7 @@ impl Lines {
         let mut open: Option<(Span, usize)> = None;
         loop {
             let at = self.walk.at;
-            let Token::Tag(span) = self.walk.next(bytes)? else {
+            let Token::Tag(span) = self.walk.own(bytes, &mut self.guide)? else {
                 if self.walk.at >= bytes.len() {
                     return None;
                 }
@@ -361,8 +563,12 @@ pub(crate) struct Draft {
     end: usize,
     fills: Vec<Fill>,
     block: Block,
+    /// Cells with something in them, from the row above the first with marks on.
+    cells: Vec<Held>,
     formulas: bool,
     first: usize,
+    /// What the prefixes of the sheet stand for where its rows begin.
+    guide: Guide,
 }
 
 /// Finds the marks of a sheet.
@@ -379,8 +585,10 @@ fn draft_of(raw: Raw, texts: &HashMap<u32, Tree>, marks: &mut Marks) -> Option<D
     let bytes = &raw.bytes;
     std::str::from_utf8(bytes).ok()?;
     let mut walk = Walk::default();
+    let mut guide = Guide::new(Whose::Same);
+    guide.apart = true;
     let from = loop {
-        match walk.next(bytes)? {
+        match walk.own(bytes, &mut guide)? {
             Token::Tag(span) if tag(bytes, span).local() == b"sheetData" => break span,
             Token::End => return None,
             Token::Tag(_) | Token::Text(_) | Token::Raw(_) | Token::Other(_) => {}
@@ -392,22 +600,36 @@ fn draft_of(raw: Raw, texts: &HashMap<u32, Tree>, marks: &mut Marks) -> Option<D
         end: walk.at,
         fills: Vec::new(),
         block: Block::sheet(),
+        cells: Vec::new(),
         formulas: false,
         first,
+        guide: Guide::default(),
         raw,
     };
     let bytes = &draft.raw.bytes;
     if tag(bytes, from).empty() {
         return Some(draft);
     }
-    let mut lines = Lines { walk, last: 0 };
+    draft.guide = guide.clone();
+    let mut lines = Lines {
+        walk,
+        guide,
+        last: 0,
+    };
     let mut line = Line::default();
     // Rows with marks, and how many of their cells hold something else.
     let mut others: HashMap<u32, usize> = HashMap::new();
     while lines.next(bytes, &mut line)? {
         let before = draft.fills.len();
         let mut filled = 0;
+        let known = draft.cells.len();
         for cell in &line.cells {
+            let mut held = Held {
+                column: cell.column as u32 + 1,
+                row: line.number,
+                nested: false,
+                text: false,
+            };
             let place = || Place::Cell {
                 sheet: draft.raw.name.clone(),
                 row: line.number,
@@ -416,9 +638,12 @@ fn draft_of(raw: Raw, texts: &HashMap<u32, Tree>, marks: &mut Marks) -> Option<D
             if let Some((_, text)) = cell.formula {
                 draft.formulas = true;
                 filled += 1;
-                if memchr::memmem::find(text.of(bytes), b"{{").is_some() {
-                    marks.problem(Fault::Misplaced, &plain(text.of(bytes))?, place());
+                let text = text.of(bytes);
+                if memchr::memmem::find(text, b"{{").is_some() {
+                    marks.problem(Fault::Misplaced, &plain(text)?, place());
                 }
+                let nested = text.len() > 5 && formula::nested(&plain(text)?);
+                draft.cells.push(Held { nested, ..held });
                 continue;
             }
             let t = tag(bytes, cell.tag);
@@ -428,15 +653,17 @@ fn draft_of(raw: Raw, texts: &HashMap<u32, Tree>, marks: &mut Marks) -> Option<D
                     filled += 1;
                     digits(value.of(bytes).trim_ascii()).and_then(|n| texts.get(&n))
                 }
-                (Some(b"inlineStr"), _, Some(inline)) => {
-                    filled += 1;
-                    own = Tree::parse(inline.of(bytes).to_vec())?;
-                    Some(&own)
-                }
                 (Some(b"str"), Some(value), _) => {
                     filled += 1;
                     let text = [b"<t>", value.of(bytes), b"</t>"].concat();
                     own = Tree::parse(text)?;
+                    Some(&own)
+                }
+                (Some(b"inlineStr"), _, Some(inline)) | (_, None, Some(inline)) => {
+                    filled += 1;
+                    let mut guide = lines.guide.clone();
+                    guide.apart = false;
+                    own = Tree::part(inline.of(bytes).to_vec(), &guide)?;
                     Some(&own)
                 }
                 (_, value, _) => {
@@ -444,8 +671,18 @@ fn draft_of(raw: Raw, texts: &HashMap<u32, Tree>, marks: &mut Marks) -> Option<D
                     None
                 }
             };
+            if cell.value.is_some() || cell.inline.is_some() {
+                held.text = matches!(t.get(b"t"), Some(b"s" | b"str" | b"inlineStr"));
+                draft.cells.push(held);
+            }
             let Some(tree) = tree else { continue };
             let runs = runs(tree)?;
+            // The same text may stand in every cell of a sheet, and each is kept with its own marks.
+            let length: usize = runs.iter().map(|r| r.text.len() + r.props.len()).sum();
+            if length > marks.left {
+                marks.full = true;
+                return None;
+            }
             let mut fill = Fill {
                 row: line.number,
                 column: cell.column,
@@ -457,13 +694,17 @@ fn draft_of(raw: Raw, texts: &HashMap<u32, Tree>, marks: &mut Marks) -> Option<D
                 dated: None,
             };
             if items(&runs, &mut fill, marks, &place) {
+                marks.left -= length;
                 fill.runs = runs.into_iter().map(|r| r.props).collect();
                 draft.fills.push(fill);
+                draft.cells.pop();
                 filled -= 1;
             }
         }
         if draft.fills.len() > before {
             others.insert(line.number, filled);
+        } else if draft.fills.is_empty() {
+            draft.cells.drain(..known);
         }
     }
     draft.end = lines.walk.at;
@@ -474,26 +715,21 @@ fn draft_of(raw: Raw, texts: &HashMap<u32, Tree>, marks: &mut Marks) -> Option<D
 /// Takes the text of a cell apart at its marks. False where it has none.
 fn items(runs: &[Run], fill: &mut Fill, marks: &mut Marks, place: &dyn Fn() -> Place) -> bool {
     let all: String = runs.iter().map(|r| r.text.as_str()).collect();
-    let spots = mark::find(&all, &marks.words);
-    if spots.is_empty() {
+    if !all.contains("{{") {
         return false;
     }
-    let mut found = Vec::new();
-    for spot in spots {
-        let shown = all.get(spot.at.clone()).unwrap_or_default();
-        if let Some(id) = marks.add(spot.said, shown, place()) {
-            found.push((spot.at, id));
-        }
-    }
+    let found = marks.take(&all, place);
     let mut from = 0;
+    // Marks and runs are both in order: those that ended before this run are done with.
+    let mut done = 0;
     for (n, run) in runs.iter().enumerate() {
         let n = n as u32;
         let to = from + run.text.len();
         let mut at = from;
-        for (spot, id) in &found {
-            if spot.end <= from || spot.start >= to {
-                continue;
-            }
+        while found.get(done).is_some_and(|(spot, _)| spot.end <= from) {
+            done += 1;
+        }
+        for (spot, id) in found.iter().skip(done).take_while(|(s, _)| s.start < to) {
             if spot.start > at
                 && let Some(text) = all.get(at..spot.start)
             {
@@ -517,8 +753,21 @@ impl Draft {
         &self.raw.name
     }
 
-    pub fn moves(&self) -> bool {
-        self.block.moves()
+    /// Takes out how its rows go together, which all sheets have to know of each other.
+    pub fn ground(&mut self) -> Ground {
+        for fill in &self.fills {
+            let blank = |i: &Item| matches!(i, Item::Text(_, t) if t.trim().is_empty());
+            if !fill.items.iter().all(blank) {
+                self.cells.push(Held {
+                    column: fill.column as u32 + 1,
+                    row: fill.row,
+                    nested: false,
+                    text: fill.items.iter().all(|i| matches!(i, Item::Text(..))),
+                });
+            }
+        }
+        let block = std::mem::replace(&mut self.block, Block::sheet());
+        Ground::new(block, std::mem::take(&mut self.cells))
     }
 
     pub fn changes(&self) -> bool {
@@ -535,18 +784,19 @@ impl Draft {
                 }
             }
         }
-        let mut within = HashMap::new();
+        let mut within = HashSet::new();
         for (open, close) in marks.pair(self.first) {
             let (Some(a), Some(b)) = (home.get(&open), home.get(&close)) else {
                 continue;
             };
             if a == b {
-                within.insert(open, close);
+                within.extend([open, close]);
                 continue;
             }
             let row = |n: &usize| self.fills.get(*n).map_or(0, |f| f.row);
             let block = Block {
                 mark: Some(open),
+                each: marks.act(open) == Some(Act::Each),
                 first: row(a),
                 last: row(b),
                 ..Block::default()
@@ -567,7 +817,9 @@ impl Draft {
         only.sort_unstable();
         only.dedup();
         for row in only {
-            let empty = self.fills.iter().filter(|f| f.row == row).all(|f| {
+            let from = self.fills.partition_point(|f| f.row < row);
+            let here = self.fills.iter().skip(from);
+            let empty = here.take_while(|f| f.row == row).all(|f| {
                 f.items
                     .iter()
                     .all(|i| matches!(i, Item::Text(_, t) if t.trim().is_empty()))
@@ -586,12 +838,10 @@ impl Draft {
             let head = t.number(b"headerRowCount").unwrap_or(1);
             let foot = t.number(b"totalsRowCount").unwrap_or(0);
             let (first, last) = (area.rows.0 + head, area.rows.1.saturating_sub(foot));
-            for fill in &self.fills {
-                let column = fill.column as u32 + 1;
-                if fill.row >= area.rows.0
-                    && fill.row < first
-                    && (columns.0..=columns.1).contains(&column)
-                {
+            let from = self.fills.partition_point(|f| f.row < area.rows.0);
+            let heads = self.fills.iter().skip(from).take_while(|f| f.row < first);
+            for fill in heads {
+                if (columns.0..=columns.1).contains(&(fill.column as u32 + 1)) {
                     // Excel wants these names to be the same in the table and in the cells.
                     for item in &fill.items {
                         if let Item::Mark(_, mark) | Item::Section(mark, _) = item {
@@ -600,8 +850,9 @@ impl Draft {
                     }
                 }
             }
-            self.block.each(&mut |block| {
-                if block.first < first && block.last >= area.rows.0 {
+            let rows = (area.rows.0, first.max(last));
+            self.block.each_in(rows, &mut |block| {
+                if block.first < first {
                     if let Some(mark) = block.mark {
                         marks.wrong(Fault::Misplaced, mark);
                     }
@@ -616,26 +867,18 @@ impl Draft {
     /// Puts the sheet together, once it is known which sheets have rows that move.
     pub fn finish(
         self,
-        names: &dyn Fn(&str) -> Option<usize>,
-        moving: &[bool],
+        book: &Book,
         styles: &mut Styles,
         marks: &mut Marks,
     ) -> Result<Sheet, Broken> {
         let part = self.raw.part.clone();
-        self.finish_of(names, moving, styles, marks).ok_or(part)
+        self.finish_of(book, styles, marks).ok_or(part)
     }
 
-    fn finish_of(
-        self,
-        names: &dyn Fn(&str) -> Option<usize>,
-        moving: &[bool],
-        styles: &mut Styles,
-        marks: &mut Marks,
-    ) -> Option<Sheet> {
-        let any = moving.contains(&true);
-        let moves = self.block.moves();
+    fn finish_of(self, book: &Book, styles: &mut Styles, marks: &mut Marks) -> Option<Sheet> {
+        let ground = book.grounds.get(book.sheets.len())?;
         // Rows above the first that is repeated stay where they are.
-        let still = self.block.kids.first().map_or(ROWS, |k| k.first - 1);
+        let still = ground.block.kids.first().map_or(ROWS, |k| k.first - 1);
         let mut bytes = self.raw.bytes;
         let data = tag(&bytes, Span::new(self.data.0, self.data.1));
         let prefix = String::from_utf8(data.name().strip_suffix(b"sheetData")?.to_vec()).ok()?;
@@ -652,7 +895,6 @@ impl Draft {
             pieces: Vec::new(),
             formulas: Vec::new(),
             fills: self.fills,
-            block: self.block,
             tail: Tree::parse(tail.get(..close)?.to_vec())?,
             margins: Vec::new(),
             prefix,
@@ -663,21 +905,24 @@ impl Draft {
         let mut build = Builder {
             bytes: &mut bytes,
             sheet: &mut sheet,
-            names,
-            moving,
-            any,
+            book,
+            ground,
+            marks,
             shared: HashMap::new(),
             fill: 0,
-            heights: HashMap::new(),
+            heights: Vec::new(),
+            own: Vec::new(),
+            leans: None,
         };
         if !empty {
             let mut lines = Lines {
                 walk: Walk { at: inside },
+                guide: self.guide,
                 last: 0,
             };
             let mut line = Line::default();
             while lines.next(build.bytes, &mut line)? {
-                build.line(&line, moves && line.number > still)?;
+                build.line(&line, line.number > still)?;
             }
         }
         let heights = std::mem::take(&mut build.heights);
@@ -697,7 +942,7 @@ impl Draft {
 
 impl Fill {
     /// Leaves out the marks that mean rows, and joins those that mean a stretch of this text.
-    fn nest(&mut self, marks: &Marks, within: &HashMap<u32, u32>) {
+    fn nest(&mut self, marks: &Marks, within: &HashSet<u32>) {
         let mut open: Vec<usize> = Vec::new();
         let mut items: Vec<Item> = Vec::new();
         for item in std::mem::take(&mut self.items) {
@@ -707,13 +952,13 @@ impl Fill {
             };
             match marks.act(mark) {
                 Some(Act::Each | Act::If | Act::Unless) => {
-                    if within.contains_key(&mark) {
+                    if within.contains(&mark) {
                         open.push(items.len());
                         items.push(Item::Section(mark, 0));
                     }
                 }
                 Some(Act::End) => {
-                    if within.values().any(|end| *end == mark)
+                    if within.contains(&mark)
                         && let Some(at) = open.pop()
                     {
                         let here = items.len() as u32;
@@ -729,16 +974,48 @@ impl Fill {
     }
 }
 
+type Shared = HashMap<u32, (Vec<Bit>, u32, usize)>;
+
+/// `above` is the row above the list that the row is in.
+fn leans_of(line: &Line, above: u32, bytes: &[u8], shared: &Shared) -> Leans {
+    let mut from = BTreeMap::new();
+    for cell in &line.cells {
+        let Some((first, inside)) = cell.formula else {
+            continue;
+        };
+        let text = plain(inside.of(bytes)).unwrap_or_default();
+        let mut bits = formula::parse(&text, &|_| Some(usize::MAX));
+        if text.trim().is_empty()
+            && let Some(id) = tag(bytes, first).number(b"si")
+            && let Some((master, row, column)) = shared.get(&id)
+        {
+            let down = i64::from(line.number) - i64::from(*row);
+            bits = formula::shared(master, down, cell.column as i64 - *column as i64);
+        }
+        let near = |a: &Area| a.of.is_none() && a.rows.0 <= line.number && a.rows.1 >= above;
+        let columns = bits.iter().filter_map(|bit| match bit {
+            Bit::Area(area) if near(area) => Some(area.columns.unwrap_or((1, COLUMNS))),
+            Bit::Area(_) | Bit::Text(_) | Bit::Columns(_) => None,
+        });
+        from.insert(cell.column as u32 + 1, columns.collect::<Vec<_>>());
+    }
+    let left = 1000 + 100 * from.len();
+    Leans { from, left }
+}
+
 struct Builder<'b> {
     bytes: &'b mut Vec<u8>,
     sheet: &'b mut Sheet,
-    names: &'b dyn Fn(&str) -> Option<usize>,
-    moving: &'b [bool],
-    /// Whether rows move in any sheet, so that formulas have to follow.
-    any: bool,
-    shared: HashMap<u32, (Vec<Bit>, u32, usize)>,
+    book: &'b Book,
+    ground: &'b Ground,
+    marks: &'b mut Marks,
+    shared: Shared,
     fill: usize,
-    heights: HashMap<u32, f64>,
+    heights: Vec<(u32, f64)>,
+    /// The blocks the row is in.
+    own: Vec<&'b Block>,
+    /// What its formulas take from; only looked for where it matters.
+    leans: Option<Leans>,
 }
 
 impl Builder<'_> {
@@ -789,7 +1066,7 @@ impl Builder<'_> {
         let formulas = line.cells.iter().any(|c| c.formula.is_some());
         let t = tag(self.bytes, line.tag);
         if let Some(height) = t.text(b"ht").and_then(|h| h.parse().ok()) {
-            self.heights.insert(line.number, height);
+            self.heights.push((line.number, height));
         }
         if !moves && !fills && !formulas {
             // Rows that stay as they are go out in one piece.
@@ -816,6 +1093,8 @@ impl Builder<'_> {
             from,
             to: from,
         });
+        self.own = self.ground.block.chain((line.number, line.number));
+        self.leans = None;
         let prefix = self.sheet.prefix.clone();
         // A row whose height nobody chose gets the one its new text needs.
         let loose = fills && !t.yes(b"customHeight", false);
@@ -825,7 +1104,7 @@ impl Builder<'_> {
         self.sheet.pieces.push(Piece::Row);
         self.add(&[b"\"", rest.as_slice(), b">"].concat());
         for cell in &line.cells {
-            self.cell(line.number, cell)?;
+            self.cell(line, cell)?;
         }
         self.add(format!("</{prefix}row>").as_bytes());
         let to = self.sheet.pieces.len() as u32;
@@ -833,7 +1112,8 @@ impl Builder<'_> {
         Some(())
     }
 
-    fn cell(&mut self, row: u32, cell: &Cell) -> Option<()> {
+    fn cell(&mut self, line: &Line, cell: &Cell) -> Option<()> {
+        let row = line.number;
         let prefix = self.sheet.prefix.clone();
         let head = format!("<{prefix}c r=\"{}", letters(cell.column));
         let here = self
@@ -866,16 +1146,17 @@ impl Builder<'_> {
         };
         let rest = self.rest(cell.tag, &[b"r", b"t"]);
         self.add(&[b"\"", rest.as_slice(), b">"].concat());
-        self.formula(row, cell.column, first, text)?;
+        self.formula(line, cell.column, first, text)?;
         self.add(format!("</{prefix}c>").as_bytes());
         Some(())
     }
 
     /// Writes a formula without the value it had: that was the one of the template.
-    fn formula(&mut self, row: u32, column: usize, first: Span, inside: Span) -> Option<()> {
+    fn formula(&mut self, line: &Line, column: usize, first: Span, inside: Span) -> Option<()> {
+        let row = line.number;
         let prefix = self.sheet.prefix.clone();
         let close = format!("</{prefix}f>");
-        if !self.any {
+        if !self.book.moves() {
             self.put(first);
             if !inside.is_empty() {
                 self.put(inside);
@@ -889,7 +1170,7 @@ impl Builder<'_> {
         let t = tag(self.bytes, first);
         let kind = t.get(b"t").unwrap_or_default().to_vec();
         let mut array = None;
-        let mut bits = formula::parse(&text, self.names);
+        let mut bits = formula::parse(&text, &|name| self.book.sheet(name));
         let without: &[&[u8]] = match kind.as_slice() {
             b"shared" => {
                 let id = t.number(b"si")?;
@@ -908,11 +1189,48 @@ impl Builder<'_> {
             }
             _ => &[],
         };
-        let own = self.sheet.block.moves();
-        let moving = self.moving;
-        let bits = formula::settle(bits, &|area| {
-            area.of.map_or(own, |n| moving.get(n) == Some(&true))
-        });
+        // One that others share is short in the file, and written out for each.
+        let length: usize = bits
+            .iter()
+            .map(|b| {
+                if let Bit::Text(t) = b {
+                    t.len() + 24
+                } else {
+                    120
+                }
+            })
+            .sum();
+        if length > self.marks.left {
+            self.marks.full = true;
+            return None;
+        }
+        self.marks.left -= length;
+        let grounds = &self.book.grounds;
+        let of = |area: &Area| area.of.map_or(Some(self.ground), |n| grounds.get(n));
+        let here = self.book.sheets.len();
+        let list = self.own.iter().rfind(|b| b.each);
+        let above = list.map_or(row, |b| b.first.saturating_sub(1));
+        for bit in &mut bits {
+            let Bit::Area(area) = bit else { continue };
+            let own = area.of.is_none_or(|n| n == here);
+            let own = if own { self.own.as_slice() } else { &[] };
+            let mut on = |columns| {
+                let leans = &mut self.leans;
+                let leans =
+                    leans.get_or_insert_with(|| leans_of(line, above, self.bytes, &self.shared));
+                leans.on(columns, column as u32 + 1)
+            };
+            let known = of(area).is_none_or(|g| reach(g, own, &mut on, area));
+            if !known {
+                let place = Place::Cell {
+                    sheet: self.sheet.name.clone(),
+                    row,
+                    column,
+                };
+                self.marks.problem(Fault::Unclear, &area.written(), place);
+            }
+        }
+        let bits = formula::settle(bits, &|area| of(area).is_some_and(Ground::moves));
         let rest = self.rest(first, without);
         self.add(&[b"<", prefix.as_bytes(), b"f", rest.as_slice()].concat());
         let n = self.sheet.formulas.len() as u32;
@@ -924,7 +1242,12 @@ impl Builder<'_> {
         self.add(b">");
         self.sheet.pieces.push(Piece::Formula(n));
         self.add(close.as_bytes());
-        self.sheet.formulas.push((bits, array));
+        self.sheet.formulas.push(Formula {
+            bits,
+            array,
+            row,
+            column,
+        });
         Some(())
     }
 }
@@ -969,19 +1292,16 @@ impl Sheet {
             let text = self.tail.text(id)?;
             let mut bits = Vec::new();
             let mut at = 0;
-            for spot in mark::find(&text, &marks.words) {
-                let place = Place::Margin {
-                    sheet: self.name.clone(),
-                };
-                let shown = text.get(spot.at.clone())?;
-                if let Some(mark) = marks.add(spot.said, shown, place) {
-                    if marks.act(mark) != Some(Act::Text) {
-                        marks.wrong(Fault::Misplaced, mark);
-                    }
-                    bits.push(Stretch::Text(text.get(at..spot.at.start)?.to_owned()));
-                    bits.push(Stretch::Mark(mark));
+            let place = || Place::Margin {
+                sheet: self.name.clone(),
+            };
+            for (spot, mark) in marks.take(&text, &place) {
+                if marks.act(mark) != Some(Act::Text) {
+                    marks.wrong(Fault::Misplaced, mark);
                 }
-                at = spot.at.end;
+                bits.push(Stretch::Text(text.get(at..spot.start)?.to_owned()));
+                bits.push(Stretch::Mark(mark));
+                at = spot.end;
             }
             if !bits.is_empty() {
                 bits.push(Stretch::Text(text.get(at..)?.to_owned()));
@@ -992,7 +1312,7 @@ impl Sheet {
     }
 
     /// How much room each picture has: its cell, or all cells made one with it.
-    fn pictures(&mut self, marks: &mut Marks, heights: &HashMap<u32, f64>) {
+    fn pictures(&mut self, marks: &mut Marks, heights: &[(u32, f64)]) {
         let mut any = false;
         let pictures = |fill: &Fill, marks: &Marks| {
             fill.items.iter().any(
@@ -1000,9 +1320,13 @@ impl Sheet {
             )
         };
         let mut usual = (64.0, 15.0);
-        let mut widths: Vec<(u32, u32, f64)> = Vec::new();
+        // How much wider than usual all columns up to one are, together.
+        let mut widths: Vec<(u32, f64)> = Vec::new();
+        let mut said = 0;
         let mut walk = Walk::default();
-        while let Some(piece) = walk.next(&self.bytes) {
+        let mut guide = Guide::new(Whose::Same);
+        guide.apart = true;
+        while let Some(piece) = walk.own(&self.bytes, &mut guide) {
             let Token::Tag(span) = piece else {
                 if piece == Token::End {
                     break;
@@ -1020,23 +1344,28 @@ impl Sheet {
                     if let (Some(from), Some(to), Some(width)) =
                         (t.number(b"min"), t.number(b"max"), number(b"width"))
                     {
-                        widths.push((from, to, width * 7.0));
+                        // They come in their order, and there are not more.
+                        for column in from.max(said + 1)..=to.min(16_384) {
+                            widths.push((column, width * 7.0));
+                            said = column;
+                        }
                     }
                 }
                 b"sheetData" => break,
                 _ => {}
             }
         }
-        let merged: Vec<Area> = self
-            .tail
-            .child(0, b"mergeCells")
-            .map(|m| {
-                self.tail
-                    .elements(m)
-                    .filter_map(|c| Area::parse(&self.tail.tag(c).text(b"ref")?))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let (widths, heights) = (sums(&widths, usual.0), sums(heights, usual.1));
+        let mut merged: HashMap<(u32, u32), Area> = HashMap::new();
+        let all = self.tail.child(0, b"mergeCells");
+        for id in all.into_iter().flat_map(|m| self.tail.elements(m)) {
+            let area = self.tail.tag(id).text(b"ref");
+            if let Some(area) = area.and_then(|a| Area::parse(&a))
+                && let Some(columns) = area.columns
+            {
+                merged.entry((columns.0, area.rows.0)).or_insert(area);
+            }
+        }
         for fill in &mut self.fills {
             if !pictures(fill, marks) {
                 continue;
@@ -1053,22 +1382,12 @@ impl Sheet {
             }
             let column = fill.column as u32 + 1;
             let (columns, rows) = merged
-                .iter()
-                .find(|a| a.columns.is_some_and(|c| c.0 == column) && a.rows.0 == fill.row)
+                .get(&(column, fill.row))
                 .map_or(((column, column), (fill.row, fill.row)), |a| {
                     (a.columns.unwrap_or((column, column)), a.rows)
                 });
-            let width: f64 = (columns.0..=columns.1)
-                .map(|c| {
-                    let own = widths
-                        .iter()
-                        .find(|(from, to, _)| (*from..=*to).contains(&c));
-                    own.map_or(usual.0, |w| w.2)
-                })
-                .sum();
-            let height: f64 = (rows.0..=rows.1.min(rows.0 + 10_000))
-                .map(|r| heights.get(&r).copied().unwrap_or(usual.1))
-                .sum();
+            let width = together(&widths, usual.0, columns);
+            let height = together(&heights, usual.1, rows);
             // A pixel is left free on each side, for the lines around the cell.
             let units = |n: f64| Some((n - 2.0 * 9525.0).clamp(9525.0, 2e9) as u32);
             fill.room = Size {
@@ -1083,16 +1402,42 @@ impl Sheet {
     }
 }
 
+/// How much more than usual there is up to each of some rows or columns, which come in their order.
+fn sums(sizes: &[(u32, f64)], usual: f64) -> Vec<(u32, f64)> {
+    let mut more = 0.0;
+    let all = sizes.iter().map(|(n, size)| {
+        more += size - usual;
+        (*n, more)
+    });
+    all.collect()
+}
+
+/// How large some rows or columns are together.
+fn together(sums: &[(u32, f64)], usual: f64, (first, last): (u32, u32)) -> f64 {
+    let up_to = |n: u32| {
+        let at = sums.partition_point(|(of, _)| *of <= n);
+        let last = at.checked_sub(1).and_then(|at| sums.get(at));
+        last.map_or(0.0, |(_, more)| *more)
+    };
+    f64::from(last.saturating_sub(first) + 1) * usual + up_to(last) - up_to(first - 1)
+}
+
 impl Book {
-    pub fn new(from_1904: bool) -> Self {
-        Self {
+    /// One whose sheets have these names and go together so.
+    pub fn new(names: &[String], grounds: Vec<Ground>, from_1904: bool) -> Self {
+        let mut book = Self {
             from_1904,
+            grounds,
             ..Self::default()
+        };
+        for (n, name) in names.iter().enumerate() {
+            book.names.entry(name.to_lowercase()).or_insert(n);
         }
+        book
     }
 
     pub fn moves(&self) -> bool {
-        self.sheets.iter().any(|s| s.block.moves())
+        self.grounds.iter().any(Ground::moves)
     }
 
     /// Takes in a part that follows the rows of a sheet, or of all of them.
@@ -1103,13 +1448,17 @@ impl Book {
         sheet: Option<usize>,
         bytes: Vec<u8>,
     ) -> Option<()> {
+        self.parts.insert(key(part), self.followers.len());
         self.followers.push(Follower {
-            part: part.to_owned(),
             kind,
             sheet,
             tree: Tree::parse(bytes)?,
         });
         Some(())
+    }
+
+    pub fn follower(&self, part: &str) -> Option<&Follower> {
+        self.followers.get(*self.parts.get(&key(part))?)
     }
 
     pub fn shapes(&mut self, sheet: usize, bytes: Vec<u8>) -> Option<()> {
@@ -1121,85 +1470,166 @@ impl Book {
     }
 
     fn sheet(&self, name: &str) -> Option<usize> {
-        let name = name.to_lowercase();
-        self.sheets
-            .iter()
-            .position(|s| s.name.to_lowercase() == name)
+        self.names.get(&name.to_lowercase()).copied()
     }
 }
 
 /// Where all rows of a workbook are now.
 pub(crate) struct Moved<'b> {
     book: &'b Book,
-    laid: Vec<Laid>,
+    laid: &'b [Laid],
+    flat: Vec<Flat<'b>>,
+    /// Whether a formula became longer than one may be.
+    long: Once<bool>,
+    /// Letters that the places behind the rows of a sheet may still take.
+    left: Once<u64>,
 }
 
+/// Where a formula stands in the template, and in which copy of its row.
+#[derive(Clone, Copy, Default)]
+struct Here<'p> {
+    sheet: Option<usize>,
+    path: &'p rows::Path,
+    row: u32,
+    /// Which step of the path is the innermost list, and where that begins.
+    list: Option<(usize, u32)>,
+}
+
+/// Columns of a sheet.
+const COLUMNS: u32 = 16_384;
+/// Letters a formula may have (Excel's own limit).
+const FORMULA: usize = 8192;
+/// Places a function takes one behind the other. More go into it in brackets, so many in each.
+const PLACES: usize = 200;
+/// Places a rule may be for one by one.
+const RULED: usize = 4000;
+
 impl<'b> Moved<'b> {
+    pub fn new(book: &'b Book, laid: &'b [Laid]) -> Self {
+        let flat = book.grounds.iter().zip(laid).map(|(ground, laid)| {
+            let mut flat = Flat::new();
+            rows::flat(laid, &ground.block, &mut flat);
+            flat
+        });
+        Self {
+            book,
+            laid,
+            flat: flat.collect(),
+            long: Once::new(false),
+            left: Once::new(u64::MAX),
+        }
+    }
+
+    /// Whether a formula outside the cells became longer than one may be.
+    pub fn too_long(&self) -> bool {
+        self.long.get()
+    }
+
+    fn of(&self, sheet: usize) -> Option<(&'b Laid, &'b Block, &Flat<'b>)> {
+        let block = &self.book.grounds.get(sheet)?.block;
+        Some((self.laid.get(sheet)?, block, self.flat.get(sheet)?))
+    }
+
+    /// The copies a place is seen from.
+    fn path<'p>(area: &Area, here: &Here<'p>) -> &'p rows::Path {
+        if area.of.is_some() && area.of != here.sheet {
+            return &[];
+        }
+        match here.list {
+            Some((at, _)) if area.all => here.path.get(..at).unwrap_or_default(),
+            _ => here.path,
+        }
+    }
+
     /// Where a place named in a sheet is now; for a range none of whose rows is left, an empty place if `adds` says it may be.
-    fn place(
-        &self,
-        area: &Area,
-        sheet: Option<usize>,
-        path: &rows::Path,
-        adds: bool,
-    ) -> Option<Area> {
-        let of = area.of.or(sheet)?;
-        let (block, laid) = (&self.book.sheets.get(of)?.block, self.laid.get(of)?);
-        let path = if Some(of) == sheet { path } else { &[] };
-        let found = rows::area(laid, block, area, path);
+    fn place(&self, area: &Area, here: &Here<'_>, adds: bool) -> Option<Area> {
+        let (laid, block, _) = self.of(area.of.or(here.sheet)?)?;
+        let found = match area.reach {
+            Reach::Runs(from, to) => {
+                let end = |row, which, pick| self.end(laid, block, (row, which, pick), here);
+                let from = end(area.rows.0, from, rows::Pick::First);
+                let to = end(area.rows.1, to, rows::Pick::Last);
+                let rows = from.zip(to).filter(|(from, to)| from <= to);
+                rows.map(|rows| area.at(rows))
+            }
+            Reach::Whole | Reach::Apart => rows::area(laid, block, area, Self::path(area, here)),
+        };
         if found.is_none() && (area.sums != Sums::No || adds) {
             // The last row of a sheet is as good as always empty.
-            return Some(Area {
-                rows: (ROWS, ROWS),
-                ..area.clone()
-            });
+            return Some(area.at((ROWS, ROWS)));
         }
         found
     }
 
-    /// Names the copies of a place one by one where others stand between them, such as the sums of groups: they are not to be added again.
-    /// False where they are one below the other, or too many.
-    fn apart(
+    /// The first or last row of a place in the list the formula itself is in.
+    fn end(
         &self,
-        area: &Area,
-        sheet: Option<usize>,
-        path: &rows::Path,
-        out: &mut String,
-    ) -> bool {
-        let Some(of) = area.of.or(sheet).filter(|_| area.sums == Sums::Many) else {
-            return false;
+        laid: &Laid,
+        block: &Block,
+        (row, which, pick): (u32, End, rows::Pick),
+        here: &Here<'_>,
+    ) -> Option<u32> {
+        let find = |row, pick, path: &rows::Path| rows::find(laid, block, row, pick, path);
+        let Some((at, begins)) = here.list.filter(|_| which != End::Own) else {
+            return find(row, pick, here.path);
         };
-        let (Some(at), Some(laid)) = (self.book.sheets.get(of), self.laid.get(of)) else {
-            return false;
-        };
-        let path = if Some(of) == sheet { path } else { &[] };
-        let all = rows::copies(laid, &at.block, area, path, true);
-        if !(2..=200).contains(&all.len()) {
-            return false;
-        }
-        for (n, copy) in all.iter().enumerate() {
-            if n > 0 {
-                out.push(',');
+        let mut path = here.path.get(..=at)?.to_vec();
+        let copy = path.last()?.1;
+        let set = |path: &mut Vec<(u32, u32)>, n: u32| {
+            if let Some(last) = path.last_mut() {
+                last.1 = n;
             }
-            copy.write(out);
+        };
+        if which == End::First {
+            set(&mut path, 0);
+            return find(row, pick, &path);
         }
-        true
+        // The same formula in the row before; there may be some that were left out.
+        for before in (0..copy).rev() {
+            set(&mut path, before);
+            if let Some(row) = find(here.row, rows::Pick::One, &path) {
+                return Some(row);
+            }
+        }
+        set(&mut path, 0);
+        find(begins, rows::Pick::First, &path)?
+            .checked_sub(1)
+            .filter(|row| *row > 0)
     }
 
-    fn formula(
-        &self,
-        bits: &[Bit],
-        sheet: Option<usize>,
-        path: &rows::Path,
-        adds: bool,
-        out: &mut String,
-    ) {
+    /// Names the copies of a place one by one where others stand between them, such as the sums of groups: they are not to be added again.
+    fn apart(&self, area: &Area, here: &Here<'_>, out: &mut String) {
+        let Some(of) = area.of.or(here.sheet).and_then(|n| self.of(n)) else {
+            return;
+        };
+        let mut all = Vec::new();
+        rows::copies(of, area.rows, Self::path(area, here), true, &mut |rows| {
+            all.push(area.at(rows));
+            // More than so many no formula has room for.
+            all.len() < FORMULA / 3
+        });
+        if all.is_empty() {
+            all.push(area.at((ROWS, ROWS)));
+        }
+        let several = all.len() > PLACES;
+        for (n, some) in all.chunks(PLACES).enumerate() {
+            out.push_str(if n > 0 { "," } else { "" });
+            out.push_str(if several { "(" } else { "" });
+            for (n, place) in some.iter().enumerate() {
+                out.push_str(if n > 0 { "," } else { "" });
+                place.write(out);
+            }
+            out.push_str(if several { ")" } else { "" });
+        }
+    }
+
+    fn formula(&self, bits: &[Bit], here: &Here<'_>, adds: bool, out: &mut String) {
         for bit in bits {
             match bit {
                 Bit::Text(text) => out.push_str(text),
                 Bit::Columns(whole) => out.push_str(&whole.written()),
-                Bit::Area(area) if self.apart(area, sheet, path, out) => {}
-                Bit::Area(area) => match self.place(area, sheet, path, adds) {
+                Bit::Area(area) if area.reach == Reach::Apart => self.apart(area, here, out),
+                Bit::Area(area) => match self.place(area, here, adds) {
                     Some(area) => area.write(out),
                     None => {
                         out.push_str(&area.sheet);
@@ -1212,8 +1642,26 @@ impl<'b> Moved<'b> {
 
     fn text(&self, text: &str, sheet: Option<usize>, adds: bool) -> String {
         let mut out = String::new();
-        let bits = formula::parse(text, &|name| self.book.sheet(name));
-        self.formula(&bits, sheet, &[], adds, &mut out);
+        // It is refused already.
+        if self.long.get() {
+            return out;
+        }
+        let mut bits = formula::parse(text, &|name| self.book.sheet(name));
+        for bit in &mut bits {
+            if let Bit::Area(area) = bit
+                && let Some(ground) = area.of.or(sheet).and_then(|n| self.book.grounds.get(n))
+            {
+                reach(ground, &[], &mut |_| Some(false), area);
+            }
+        }
+        let here = Here {
+            sheet,
+            ..Here::default()
+        };
+        self.formula(&bits, &here, adds, &mut out);
+        if out.len() > FORMULA && out.encode_utf16().count() > FORMULA {
+            self.long.set(true);
+        }
         out
     }
 
@@ -1225,34 +1673,33 @@ impl<'b> Moved<'b> {
     }
 
     fn whole(&self, place: &str, sheet: usize) -> Option<String> {
-        let area = Area::parse(place)?;
-        let wide = Area {
-            range: true,
-            ..area.clone()
-        };
-        let mut found = self.place(&wide, Some(sheet), &[], false)?;
-        found.range = area.range || found.rows.0 != found.rows.1;
+        let mut area = Area::parse(place)?;
+        let range = std::mem::replace(&mut area.range, true);
+        let (laid, block, _) = self.of(sheet)?;
+        let mut found = rows::area(laid, block, &area, &[])?;
+        found.range = range || found.rows.0 != found.rows.1;
         Some(found.written())
     }
 
-    fn copies(&self, place: &str, sheet: usize, joined: bool) -> Vec<Area> {
-        let (Some(area), Some(of), Some(laid)) = (
-            Area::parse(place),
-            self.book.sheets.get(sheet),
-            self.laid.get(sheet),
-        ) else {
-            return Vec::new();
-        };
-        rows::copies(laid, &of.block, &area, &[], joined)
+    /// Goes through the copies of a place, until `out` says that it is enough.
+    fn copies(&self, place: &str, sheet: usize, joined: bool, out: &mut dyn FnMut(Area) -> bool) {
+        if let (Some(area), Some(of)) = (Area::parse(place), self.of(sheet)) {
+            rows::copies(of, area.rows, &[], joined, &mut |rows| out(area.at(rows)));
+        }
     }
 
     /// Several places, one behind the other; none where nothing is left of them.
     fn several(&self, places: &str, sheet: usize) -> Option<String> {
         let mut out = String::new();
         for place in places.split_whitespace() {
-            let mut all = self.copies(place, sheet, true);
-            // More than a rule may be for: then all between the first and the last.
-            if all.len() > 4000 {
+            let mut all = Vec::new();
+            self.copies(place, sheet, true, &mut |area| {
+                all.push(area);
+                self.left.set(self.left.get().saturating_sub(4));
+                all.len() <= RULED && self.left.get() > 0
+            });
+            // Then all between the first and the last.
+            if all.len() > RULED {
                 all = self
                     .whole(place, sheet)
                     .and_then(|w| Area::parse(&w))
@@ -1272,60 +1719,68 @@ impl<'b> Moved<'b> {
     /// A row counted from 0, as drawings do.
     fn zero(&self, row: &str, sheet: usize, pick: rows::Pick) -> Option<u32> {
         let row: u32 = row.trim().parse().ok()?;
-        let block = &self.book.sheets.get(sheet)?.block;
-        rows::find(self.laid.get(sheet)?, block, row.checked_add(1)?, pick, &[])
-            .map(|r| r.max(1) - 1)
+        let (laid, block, _) = self.of(sheet)?;
+        rows::find(laid, block, row.checked_add(1)?, pick, &[]).map(|r| r.max(1) - 1)
     }
 
-    /// What stands behind the rows of a sheet.
-    fn tail(&self, n: usize, tree: &mut Tree) {
+    /// What stands behind the rows of a sheet; `left` are the bytes that may still be written.
+    fn tail(&self, n: usize, tree: &mut Tree, left: u64) -> Result<(), Error> {
+        self.left.set(left);
         for id in tree.elements(0).collect::<Vec<_>>() {
             match tree.local(id) {
                 b"mergeCells" | b"hyperlinks" => {
                     let merges = tree.local(id) == b"mergeCells";
                     let mut kids = Vec::new();
+                    let mut bytes = 0;
                     for kid in tree.elements(id).collect::<Vec<_>>() {
                         let place = tree.tag(kid).text(b"ref").unwrap_or_default();
-                        for area in self.copies(&place, n, false) {
+                        let each = tree.tag(kid).0.len() as u64;
+                        self.copies(&place, n, false, &mut |area| {
                             if merges && !area.range {
-                                continue;
+                                return true;
                             }
-                            let what = tree.what(kid);
-                            let copy = tree.node(id, what, Vec::new());
+                            let copy = tree.copy(kid);
                             tree.set(copy, "ref", &area.written());
                             kids.push(copy);
+                            bytes += each;
+                            bytes <= left && (merges || kids.len() < LINKS)
+                        });
+                        if bytes > left {
+                            return Err(Error::TooLarge(Limit::Output));
                         }
                     }
-                    Self::count(tree, id, kids);
+                    if !merges {
+                        kids.truncate(LINKS);
+                    }
+                    Self::count(tree, id, &kids);
                 }
                 b"rowBreaks" => {
                     let mut kids = Vec::new();
                     for kid in tree.elements(id).collect::<Vec<_>>() {
                         let row = tree.tag(kid).number(b"id").unwrap_or(0);
-                        let found =
-                            self.laid
-                                .get(n)
-                                .zip(self.book.sheets.get(n))
-                                .and_then(|(l, s)| {
-                                    rows::find(l, &s.block, row.max(1), rows::Pick::Last, &[])
-                                });
+                        let found = self.of(n).and_then(|(laid, block, _)| {
+                            rows::find(laid, block, row.max(1), rows::Pick::Last, &[])
+                        });
                         if let Some(row) = found.filter(|r| *r > 0) {
                             tree.set(kid, "id", &row.to_string());
                             kids.push(kid);
                         }
                     }
-                    Self::count(tree, id, kids);
                     if tree.tag(id).get(b"manualBreakCount").is_some() {
-                        let count = tree.kids(id).len().to_string();
-                        tree.set(id, "manualBreakCount", &count);
+                        tree.set(id, "manualBreakCount", &kids.len().to_string());
                     }
+                    Self::count(tree, id, &kids);
                 }
                 _ => self.rules(n, tree, id),
             }
         }
+        if self.left.get() == 0 {
+            return Err(Error::TooLarge(Limit::Output));
+        }
+        Ok(())
     }
 
-    fn count(tree: &mut Tree, id: u32, kids: Vec<u32>) {
+    fn count(tree: &mut Tree, id: u32, kids: &[u32]) {
         if kids.is_empty() {
             tree.remove(id);
             return;
@@ -1369,26 +1824,20 @@ impl<'b> Moved<'b> {
                 }
             }
         }
+        let mut lists = BTreeSet::new();
         for id in gone {
             let up = tree.up(id);
             tree.remove(id);
-            let left = tree.elements(up).count();
-            if up != 0
-                && id != top
-                && matches!(
-                    tree.local(up),
-                    b"dataValidations"
-                        | b"conditionalFormattings"
-                        | b"ignoredErrors"
-                        | b"protectedRanges"
-                        | b"sparklines"
-                )
-            {
-                if left == 0 {
-                    tree.remove(up);
-                } else if tree.tag(up).get(b"count").is_some() {
-                    tree.set(up, "count", &left.to_string());
-                }
+            if up != 0 && id != top && LISTS.contains(&tree.local(up)) {
+                lists.insert(up);
+            }
+        }
+        for id in lists {
+            let left = tree.elements(id).count();
+            if left == 0 {
+                tree.remove(id);
+            } else if tree.tag(id).get(b"count").is_some() {
+                tree.set(id, "count", &left.to_string());
             }
         }
     }
@@ -1458,7 +1907,11 @@ impl<'b> Moved<'b> {
                         continue;
                     }
                     let place = tree.tag(id).text(b"ref").unwrap_or_default();
-                    let to = Area::parse(&place).and_then(|a| self.place(&a, Some(n), &[], false));
+                    let here = Here {
+                        sheet: Some(n),
+                        ..Here::default()
+                    };
+                    let to = Area::parse(&place).and_then(|a| self.place(&a, &here, false));
                     match to {
                         Some(to) => tree.set(id, "ref", &to.written()),
                         None => tree.remove(id),
@@ -1514,6 +1967,15 @@ impl<'b> Moved<'b> {
     }
 }
 
+/// What only holds rules for places, and is not there without one.
+const LISTS: [&[u8]; 5] = [
+    b"dataValidations",
+    b"conditionalFormattings",
+    b"ignoredErrors",
+    b"protectedRanges",
+    b"sparklines",
+];
+
 /// Where a sheet is being written, and what it is for.
 struct At<'a, 'b> {
     moved: &'a Moved<'b>,
@@ -1521,20 +1983,53 @@ struct At<'a, 'b> {
     sheet: &'b Sheet,
     anchors: Vec<Anchor>,
     out: Vec<u8>,
+    /// The copies the row being written is in, which of them is the innermost list, and where that begins in the template.
+    path: Vec<(u32, u32)>,
+    list: Option<(usize, u32)>,
+}
+
+impl At<'_, '_> {
+    fn here(&self, formula: &Formula) -> Here<'_> {
+        Here {
+            sheet: Some(self.n),
+            path: &self.path,
+            row: formula.row,
+            list: self.list,
+        }
+    }
+}
+
+/// Whether a formula that is ready for XML is as long as one may be.
+fn fits(formula: &str) -> bool {
+    let mut text = String::new();
+    crate::xml::unescape(formula.as_bytes(), &mut text);
+    text.encode_utf16().count() <= FORMULA
+}
+
+/// Letters a header or footer may have.
+const MARGIN: usize = 255;
+
+/// Puts more into a header or footer. What stands before may end in an instruction that more digits or letters would be taken for a part of.
+fn margin(text: &mut String, more: &str) {
+    let before = text.trim_end_matches(|c: char| c.is_ascii_digit());
+    let signs = before.len() - before.trim_end_matches('&').len();
+    if signs % 2 == 1 && !more.is_empty() {
+        if before.len() == text.len() {
+            // Alone it is no instruction, but a sign somebody forgot to write twice.
+            text.push('&');
+        } else if more.starts_with(|c: char| c.is_ascii_digit()) {
+            text.push(' ');
+        }
+    }
+    text.push_str(more);
 }
 
 impl<'d> Render<'d> {
     /// Finds out where the rows of all sheets go.
-    pub(super) fn moved<'b>(
-        &mut self,
-        book: &'b Book,
-        scope: &Scope<'_, 'd>,
-    ) -> Result<Moved<'b>, Error> {
-        let mut laid = Vec::with_capacity(book.sheets.len());
-        for sheet in &book.sheets {
-            laid.push(self.lay(&sheet.block, 1, scope)?.0);
-        }
-        Ok(Moved { book, laid })
+    pub(super) fn laid(&mut self, book: &Book, scope: &Scope<'_, 'd>) -> Result<Vec<Laid>, Error> {
+        let all = book.grounds.iter();
+        all.map(|ground| Ok(self.lay(&ground.block, 1, scope)?.0))
+            .collect()
     }
 
     /// Writes a sheet into the archive and gives the pictures that belong over it.
@@ -1545,7 +2040,7 @@ impl<'d> Render<'d> {
         n: usize,
         scope: &Scope<'_, 'd>,
     ) -> Result<Vec<Anchor>, Error> {
-        let (Some(sheet), Some(laid)) = (moved.book.sheets.get(n), moved.laid.get(n)) else {
+        let (Some(sheet), Some((laid, block, _))) = (moved.book.sheets.get(n), moved.of(n)) else {
             return Ok(Vec::new());
         };
         zip.begin(&sheet.part)?;
@@ -1556,36 +2051,33 @@ impl<'d> Render<'d> {
             sheet,
             anchors: Vec::new(),
             out: std::mem::take(&mut self.out),
+            path: Vec::new(),
+            list: None,
         };
         at.out.clear();
         at.out.extend_from_slice(sheet.head.of(&sheet.bytes));
         at.out
             .extend_from_slice(format!("<{prefix}sheetData>").as_bytes());
-        self.block(
-            zip,
-            &mut at,
-            &sheet.block,
-            laid,
-            scope,
-            &mut Vec::new(),
-            false,
-        )?;
+        self.block(zip, &mut at, block, laid, scope, false)?;
         let At {
             mut out, anchors, ..
         } = at;
         out.extend_from_slice(format!("</{prefix}sheetData>").as_bytes());
         let mut tail = sheet.tail.clone();
-        if sheet.block.moves() || moved.book.moves() {
-            moved.tail(n, &mut tail);
+        if moved.book.moves() {
+            moved.tail(n, &mut tail, self.left)?;
         }
         for (id, bits) in &sheet.margins {
             let mut text = String::new();
             for bit in bits {
                 match bit {
-                    Stretch::Text(t) => text.push_str(t),
+                    Stretch::Text(more) => margin(&mut text, more),
                     // A single & begins an instruction there.
                     Stretch::Mark(mark) => {
-                        text.push_str(&self.words(*mark, scope)?.replace('&', "&&"))
+                        margin(&mut text, &self.words(*mark, scope)?.replace('&', "&&"));
+                        if text.encode_utf16().count() > MARGIN {
+                            return Err(self.bad(*mark, scope));
+                        }
                     }
                 }
             }
@@ -1599,14 +2091,10 @@ impl<'d> Render<'d> {
                 self.tag
             );
             let span = tail.add(text.as_bytes());
-            let new = tail.node(0, What::Bytes(span), Vec::new());
-            let mut kids = tail.kids(0).to_vec();
-            let before = kids
-                .iter()
-                .position(|k| AFTER_DRAWING.contains(&tail.local(*k)))
-                .unwrap_or(kids.len());
-            kids.insert(before, new);
-            tail.set_kids(0, kids);
+            let new = tail.node(0, What::Bytes(span));
+            let behind = behind("drawing");
+            let next = tail.elements(0).find(|k| is_among(behind, tail.tag(*k)));
+            tail.put(0, new, next.unwrap_or(0));
         }
         tail.write(0, &mut out);
         let root = tag_name(&sheet.bytes, prefix);
@@ -1618,10 +2106,6 @@ impl<'d> Render<'d> {
         Ok(anchors)
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one repetition of rows needs all of them"
-    )]
     fn block<W: Write>(
         &mut self,
         zip: &mut zip::Writer<W>,
@@ -1629,35 +2113,35 @@ impl<'d> Render<'d> {
         block: &Block,
         laid: &Laid,
         scope: &Scope<'_, 'd>,
-        path: &mut Vec<(u32, u32)>,
         blank: bool,
     ) -> Result<(), Error> {
         let mut to = laid.start;
         let mut from = block.first;
         for (kid, repeat) in block.kids.iter().zip(&laid.kids) {
-            self.rows(zip, at, (from, kid.first - 1), to, scope, path, blank)?;
+            self.rows(zip, at, (from, kid.first - 1), to, scope, blank)?;
             to = repeat.start + repeat.total;
             from = kid.last + 1;
             let Some(mark) = kid.mark else { continue };
             let (_, list) = self.times(mark, scope)?;
+            let around = at.list;
+            if kid.each {
+                at.list = Some((at.path.len(), kid.first));
+            }
             for n in 0..repeat.count {
                 let inner = list
                     .filter(|_| !repeat.blank)
                     .map(|l| scope.row(l, n as usize));
                 let scope = inner.as_ref().unwrap_or(scope);
-                path.push((kid.id, n));
+                at.path.push((kid.id, n));
                 let copy = repeat.copy(kid, n);
-                self.block(zip, at, kid, &copy, scope, path, blank || repeat.blank)?;
-                path.pop();
+                self.block(zip, at, kid, &copy, scope, blank || repeat.blank)?;
+                at.path.pop();
             }
+            at.list = around;
         }
-        self.rows(zip, at, (from, block.last), to, scope, path, blank)
+        self.rows(zip, at, (from, block.last), to, scope, blank)
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one repetition of rows needs all of them"
-    )]
     fn rows<W: Write>(
         &mut self,
         zip: &mut zip::Writer<W>,
@@ -1665,7 +2149,6 @@ impl<'d> Render<'d> {
         (from, last): (u32, u32),
         to: u32,
         scope: &Scope<'_, 'd>,
-        path: &rows::Path,
         blank: bool,
     ) -> Result<(), Error> {
         let sheet = at.sheet;
@@ -1686,15 +2169,25 @@ impl<'d> Render<'d> {
                     Piece::Bytes(span) => at.out.extend_from_slice(span.of(&sheet.bytes)),
                     Piece::Row => at.out.extend_from_slice(digits.as_bytes()),
                     Piece::Formula(n) => {
-                        if let Some((bits, _)) = sheet.formulas.get(*n as usize) {
+                        if let Some(formula) = sheet.formulas.get(*n as usize) {
                             text.clear();
-                            at.moved.formula(bits, Some(at.n), path, false, &mut text);
+                            at.moved
+                                .formula(&formula.bits, &at.here(formula), false, &mut text);
+                            if text.len() > FORMULA && !fits(&text) {
+                                return Err(Error::BadValue {
+                                    row: number.into(),
+                                    column: formula.column,
+                                    wrong: Wrong::Long,
+                                });
+                            }
                             at.out.extend_from_slice(text.as_bytes());
                         }
                     }
                     Piece::Array(n) => {
-                        if let Some((_, Some(area))) = sheet.formulas.get(*n as usize) {
-                            let area = at.moved.place(area, Some(at.n), path, false);
+                        if let Some(formula) = sheet.formulas.get(*n as usize)
+                            && let Some(area) = &formula.array
+                        {
+                            let area = at.moved.place(area, &at.here(formula), false);
                             text.clear();
                             area.unwrap_or_else(|| Area::cell(number)).write(&mut text);
                             at.out.extend_from_slice(text.as_bytes());
@@ -1706,11 +2199,11 @@ impl<'d> Render<'d> {
                         }
                     }
                 }
-            }
-            if at.out.len() > FULL {
-                self.wrote(at.out.len())?;
-                zip.write(&at.out)?;
-                at.out.clear();
+                if at.out.len() > FULL {
+                    self.wrote(at.out.len())?;
+                    zip.write(&at.out)?;
+                    at.out.clear();
+                }
             }
         }
         Ok(())
@@ -1751,19 +2244,45 @@ impl<'d> Render<'d> {
                 return Ok(());
             }
             if let Found::Value(value) = self.find(*mark, scope) {
+                let bad = |wrong| Error::BadValue {
+                    row: row.into(),
+                    column: fill.column,
+                    wrong,
+                };
+                let (formula, value) = match value {
+                    Value::Formula(formula, value) => (Some(kept(formula).map_err(bad)?), *value),
+                    value => (None, value),
+                };
+                // The template says how a cell looks, and there is no part for more than a value and its formula.
+                if matches!(
+                    value,
+                    Value::Formula(..)
+                        | Value::Link(..)
+                        | Value::Styled(..)
+                        | Value::Noted(..)
+                        | Value::Over(..)
+                ) {
+                    return Err(self.bad(*mark, scope));
+                }
+                let mut said = Vec::new();
+                if let Some(formula) = &formula {
+                    said.extend_from_slice(format!("<{prefix}f>").as_bytes());
+                    characters(formula, &mut said);
+                    said.extend_from_slice(format!("</{prefix}f>").as_bytes());
+                }
                 let mut cell = Vec::new();
                 match typed(value, at.moved.book.from_1904, &mut cell) {
                     Some(Typed::Nothing) => {
-                        at.out.extend_from_slice(b"/>");
+                        if formula.is_some() {
+                            at.out.push(b'>');
+                            at.out.extend_from_slice(&said);
+                            at.out.extend_from_slice(format!("</{prefix}c>").as_bytes());
+                        } else {
+                            at.out.extend_from_slice(b"/>");
+                        }
                         return Ok(());
                     }
-                    Some(Typed::Bad(wrong)) => {
-                        return Err(Error::BadValue {
-                            row: row.into(),
-                            column: fill.column,
-                            wrong,
-                        });
-                    }
+                    Some(Typed::Bad(wrong)) => return Err(bad(wrong)),
                     Some(sort) => {
                         if let (Typed::Dated(n), Some(first)) = (sort, fill.dated) {
                             // The same look, but one that shows a day.
@@ -1778,7 +2297,9 @@ impl<'d> Render<'d> {
                         };
                         at.out.extend_from_slice(kind);
                         for bit in [
-                            b"><",
+                            b">",
+                            said.as_slice(),
+                            b"<",
                             prefix.as_bytes(),
                             b"v>",
                             &cell,
@@ -1794,12 +2315,27 @@ impl<'d> Render<'d> {
                     }
                     None => {
                         let text = String::from_utf8(cell).unwrap_or_default();
+                        if formula.is_some() {
+                            if text.len() > TEXT && text.encode_utf16().count() > TEXT {
+                                return Err(bad(Wrong::Long));
+                            }
+                            let mut inside = Vec::new();
+                            characters(&text, &mut inside);
+                            at.out.extend_from_slice(b" t=\"str\">");
+                            at.out.extend_from_slice(&said);
+                            at.out.extend_from_slice(format!("<{prefix}v>").as_bytes());
+                            at.out.extend_from_slice(&inside);
+                            at.out
+                                .extend_from_slice(format!("</{prefix}v></{prefix}c>").as_bytes());
+                            return Ok(());
+                        }
                         return self.texts(at, fill, row, vec![(0, text)]);
                     }
                 }
             }
         }
         let mut texts = Vec::new();
+        self.held = 0;
         if !blank {
             self.items(fill, 0..fill.items.len(), scope, &mut texts)?;
         }
@@ -1884,9 +2420,20 @@ impl<'d> Render<'d> {
             && let Some(item) = fill.items.get(at)
         {
             at += 1;
+            // Three bytes at least for each letter that counts: what is behind that is too long whatever comes.
+            if self.held > TEXT * 3 {
+                break;
+            }
             match item {
-                Item::Text(run, text) => out.push((*run, text.clone())),
-                Item::Mark(run, mark) => out.push((*run, self.words(*mark, scope)?)),
+                Item::Text(run, text) => {
+                    self.held += text.len();
+                    out.push((*run, text.clone()));
+                }
+                Item::Mark(run, mark) => {
+                    let text = self.words(*mark, scope)?;
+                    self.held += text.len();
+                    out.push((*run, text));
+                }
                 Item::Section(mark, end) => {
                     let end = *end as usize;
                     let (times, list) = self.times(*mark, scope)?;
@@ -1908,7 +2455,7 @@ impl<'d> Render<'d> {
             Found::Nothing | Found::Data(Data::None) => Ok(String::new()),
             Found::Data(Data::Text(s) | Data::Value(s, _)) => Ok(s.replace("\r\n", "\n")),
             Found::Data(Data::Picture(_) | Data::Record(_) | Data::List(_)) | Found::Value(_) => {
-                Err(self.bad(mark))
+                Err(self.bad(mark, scope))
             }
         }
     }
@@ -1929,19 +2476,6 @@ fn tag_name(bytes: &[u8], prefix: &str) -> String {
 }
 
 const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-/// What a sheet has behind its drawing (ISO/IEC 29500-1 18.3.1.99).
-const AFTER_DRAWING: [&[u8]; 9] = [
-    b"legacyDrawing",
-    b"legacyDrawingHF",
-    b"drawingHF",
-    b"picture",
-    b"oleObjects",
-    b"controls",
-    b"webPublishItems",
-    b"tableParts",
-    b"extLst",
-];
-
 /// Puts pictures into a part with drawings, a new one if there is none.
 pub(crate) fn draw(before: Option<Vec<u8>>, anchors: &[Anchor]) -> Vec<u8> {
     let space = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";

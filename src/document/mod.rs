@@ -14,9 +14,10 @@ use jiff::civil::DateTime;
 
 use crate::error::{Error, Limit};
 use crate::kind::{self, Kind};
-use crate::package::{self, Relation};
+use crate::package::{self, Relations};
 use crate::picture::Look;
 use crate::scan::{Scan, Token};
+use crate::xml::{self, Whose};
 use crate::zip::{Directory, Stream};
 
 /// How to read a document.
@@ -235,6 +236,7 @@ impl Document {
             directory,
             images: HashMap::new(),
             left: options.unpacked,
+            unread: options.unpacked.saturating_mul(2),
         };
         let main = package::main_part(&mut parts.scan, &parts.directory)?;
         let main = main.ok_or_else(|| Error::damaged(""))?;
@@ -264,35 +266,34 @@ impl Document {
 
     fn properties(&mut self, parts: &mut Parts<'_>) -> Result<(), Error> {
         let relations = parts.relations("")?;
-        let Some(core) = relations.iter().find(|r| r.kind == "core-properties") else {
+        let core = relations.first("core-properties");
+        let Some(entry) = core.and_then(|part| parts.directory.find(part)) else {
             return Ok(());
         };
-        let Some(entry) = parts.directory.find(&core.target) else {
-            return Ok(());
-        };
-        parts.scan.open(entry)?;
-        let mut name = Vec::new();
+        parts.scan.open(entry, Whose::Office)?;
+        let mut text = String::new();
         loop {
             match parts.scan.next()? {
-                Token::Tag => name = parts.scan.tag().local().to_vec(),
+                Token::Tag => {
+                    let tag = parts.scan.tag();
+                    let said = text.trim();
+                    if tag.closes() && !said.is_empty() {
+                        match tag.local() {
+                            b"title" => said.clone_into(&mut self.title),
+                            b"creator" => said.clone_into(&mut self.creator),
+                            b"created" => self.created = moment(said),
+                            b"modified" => self.changed = moment(said),
+                            _ => {}
+                        }
+                    }
+                    text.clear();
+                }
                 Token::Text => {
-                    let mut text = String::new();
-                    if !crate::xml::unescape(parts.scan.bytes(), &mut text) {
+                    if !xml::unescape(parts.scan.bytes(), &mut text) {
                         return Err(parts.scan.stream.damaged());
                     }
-                    let text = text.trim();
-                    if text.is_empty() {
-                        continue;
-                    }
-                    match name.as_slice() {
-                        b"title" => text.clone_into(&mut self.title),
-                        b"creator" => text.clone_into(&mut self.creator),
-                        b"created" => self.created = moment(text),
-                        b"modified" => self.changed = moment(text),
-                        _ => {}
-                    }
                 }
-                Token::Raw => {}
+                Token::Raw => text.push_str(&String::from_utf8_lossy(parts.scan.bytes())),
                 Token::End => return Ok(()),
             }
         }
@@ -324,6 +325,8 @@ struct Parts<'f> {
     images: HashMap<String, Arc<[u8]>>,
     /// Bytes the document may still take: a few letters in a file can stand for many.
     left: u64,
+    /// Bytes that may still be unpacked for it.
+    unread: u64,
 }
 
 impl Parts<'_> {
@@ -334,36 +337,44 @@ impl Parts<'_> {
         Ok(())
     }
 
-    fn relations(&mut self, part: &str) -> Result<Vec<Relation>, Error> {
+    fn relations(&mut self, part: &str) -> Result<Relations, Error> {
         package::relations(&mut self.scan, &self.directory, part)
     }
 
-    /// A part as a whole; none where it is not there.
+    /// A part of XML as a whole; none where it is not there.
     fn read(&mut self, part: &str) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self.whole(part)?.map(xml::narrow))
+    }
+
+    fn whole(&mut self, part: &str) -> Result<Option<Vec<u8>>, Error> {
         let Some(entry) = self.directory.find(part) else {
             return Ok(None);
         };
+        // A part may be named again and again.
+        self.unread = self
+            .unread
+            .checked_sub(entry.size)
+            .ok_or(Error::TooLarge(Limit::Unpacked))?;
         self.scan.stream.whole(entry, u64::MAX).map(Some)
     }
 
     /// The part a relation of this kind leads to.
     fn related(
         &mut self,
-        relations: &[Relation],
+        relations: &Relations,
         kind: &str,
     ) -> Result<Option<(String, Vec<u8>)>, Error> {
-        let found = relations.iter().find(|r| r.kind == kind && !r.outside);
-        let Some(found) = found else {
+        let Some(part) = relations.first(kind) else {
             return Ok(None);
         };
-        let bytes = self.read(&found.target)?;
-        Ok(bytes.map(|b| (found.target.clone(), b)))
+        let bytes = self.read(part)?;
+        Ok(bytes.map(|b| (part.to_owned(), b)))
     }
 
     /// A picture by its relation.
     fn image(
         &mut self,
-        relations: &[Relation],
+        relations: &Relations,
         id: &str,
         name: String,
         whole: bool,
@@ -373,21 +384,21 @@ impl Parts<'_> {
             name,
             ..Image::default()
         };
-        let Some(found) = relations.iter().find(|r| r.id == id && !r.outside) else {
+        let Some(part) = relations.part(id) else {
             return Ok(image);
         };
-        let end = found.target.rsplit_once('.').map_or("", |(_, e)| e);
+        let end = part.rsplit_once('.').map_or("", |(_, e)| e);
         image.extension = end.to_lowercase();
         if whole {
-            let bytes = match self.images.get(&found.target) {
+            let bytes = match self.images.get(part) {
                 Some(bytes) => Some(bytes.clone()),
-                None => self.read(&found.target)?.map(Into::into),
+                None => self.whole(part)?.map(Into::into),
             };
             if let Some(bytes) = bytes {
                 if let Some(look) = Look::of(&bytes) {
                     look.format.extension().clone_into(&mut image.extension);
                 }
-                self.images.insert(found.target.clone(), bytes.clone());
+                self.images.insert(part.to_owned(), bytes.clone());
                 image.bytes = Some(bytes);
             }
         }

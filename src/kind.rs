@@ -181,10 +181,10 @@ impl Kind {
     }
 }
 
-/// Parts an archive may have.
 /// How a workbook of Excel 5 to 2003 begins that is not put into a compound file, as some old programs write them.
 pub(crate) const BARE: [u8; 2] = [0x09, 0x08];
 
+/// Parts an archive may have.
 pub(crate) const PARTS: usize = 10_000;
 const TYPES_MOST: u64 = 1 << 20;
 const UNPACKED: u64 = 1 << 30;
@@ -195,10 +195,15 @@ const RATIO: u64 = 200;
 /// Refuses an archive with more than 10000 parts, or one that says it unpacks to more than a gigabyte or 200 times its size
 /// (`too_large`), and one that is cut off or changed (`damaged`).
 pub fn kind<R: Read + Seek>(mut file: R) -> Result<Kind, Error> {
-    of(&mut file)
+    look(&mut file, true)
 }
 
+/// The same for whoever goes on to unpack the file, and counts the bytes that come out of it.
 pub(crate) fn of<R: Read + Seek>(file: &mut R) -> Result<Kind, Error> {
+    look(file, false)
+}
+
+fn look<R: Read + Seek>(file: &mut R, wary: bool) -> Result<Kind, Error> {
     let length = file.seek(SeekFrom::End(0))?;
     file.seek(SeekFrom::Start(0))?;
     let mut first = Vec::new();
@@ -219,7 +224,7 @@ pub(crate) fn of<R: Read + Seek>(file: &mut R) -> Result<Kind, Error> {
         .iter()
         .fold(0_u64, |sum, e| sum.saturating_add(e.size));
     // Small files may be packed well without being meant ill.
-    if unpacked > UNPACKED || unpacked > (length * RATIO).max(TYPES_MOST) {
+    if wary && (unpacked > UNPACKED || unpacked > (length * RATIO).max(TYPES_MOST)) {
         return Err(Error::TooLarge(Limit::Unpacked));
     }
     let mut scan = Scan::new(Stream::new(file, 2 * TYPES_MOST), 1 << 16);

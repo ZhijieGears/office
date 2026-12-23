@@ -44,15 +44,28 @@ const RELATIONS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.o
 
 /// A workbook of one sheet, by what is in its `sheetData` and in its shared strings.
 pub fn book(rows: &str, texts: &str) -> Vec<u8> {
-    let sheet = format!("<worksheet><sheetData>{rows}</sheetData></worksheet>");
+    let sheet = format!(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>{rows}</sheetData></worksheet>"
+    );
     let texts = format!("<sst>{texts}</sst>");
+    parts(sheet.as_bytes(), texts.as_bytes())
+}
+
+/// The same by all that is in the sheet.
+pub fn sheet(inside: &str) -> Vec<u8> {
+    let sheet = format!("<worksheet>{inside}</worksheet>");
+    parts(sheet.as_bytes(), b"<sst/>")
+}
+
+/// A workbook by the bytes of its sheet and of its shared strings.
+pub fn parts(sheet: &[u8], texts: &[u8]) -> Vec<u8> {
     zip(&[
         ("[Content_Types].xml", TYPES.as_bytes()),
         ("_rels/.rels", ROOT.as_bytes()),
         ("xl/workbook.xml", BOOK.as_bytes()),
         ("xl/_rels/workbook.xml.rels", RELATIONS.as_bytes()),
-        ("xl/s.xml", sheet.as_bytes()),
-        ("xl/t.xml", texts.as_bytes()),
+        ("xl/s.xml", sheet),
+        ("xl/t.xml", texts),
     ])
 }
 
@@ -138,4 +151,33 @@ pub fn has(file: &[u8], name: &str) -> bool {
     let end = file.len() - 22;
     let at = u32::from_le_bytes(file[end + 16..end + 20].try_into().unwrap()) as usize;
     file[at..].windows(name.len()).any(|w| w[4..] == name[4..])
+}
+
+/// As much of a PNG as is looked at.
+pub fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut out = b"\x89PNG\r\n\x1a\n\0\0\0\x0DIHDR".to_vec();
+    out.extend(width.to_be_bytes());
+    out.extend(height.to_be_bytes());
+    out.extend(b"\x08\x02\0\0\0crc.\0\0\0\0IDAT");
+    out
+}
+
+/// A document by what is in its body.
+#[cfg(any(feature = "document", feature = "template"))]
+pub fn word(body: &str) -> Vec<u8> {
+    let types = r#"<Types><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let root = r#"<Relationships><Relationship Id="r" Type="http://x/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let document = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>{body}</w:body></w:document>"#
+    );
+    zip(&[
+        ("[Content_Types].xml", types.as_bytes()),
+        ("_rels/.rels", root.as_bytes()),
+        ("word/document.xml", document.as_bytes()),
+    ])
+}
+
+#[cfg(feature = "edit")]
+pub fn open_edit(file: Vec<u8>) -> office::Edit {
+    office::Edit::open(file, 1 << 30).unwrap()
 }

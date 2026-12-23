@@ -57,7 +57,7 @@ pub enum Wrong {
     Long,
     /// The encoding asked for has no such character.
     Character,
-    /// More values than columns, or a chart of a column that is not there.
+    /// More values than columns, a chart of a column that is not there, or a cell that no sheet has.
     Columns,
     /// A cell that covers what is not empty, is covered already or goes beyond the last column; or any in a table.
     Covered,
@@ -69,6 +69,14 @@ pub enum Wrong {
     Header,
     /// More than the 64000 different looks a workbook can have.
     Styles,
+    /// A number format with a quote or a bracket that never ends, with more than four parts or more than 255 characters.
+    Format,
+    /// A width or height that is no number, or less than nothing.
+    Size,
+    /// What the total of its column would leave out: a number that takes more than 15 digits, or a day before 1900.
+    Total,
+    /// An address a cell cannot lead to: not `http`, `https` or `mailto`, longer than 2079 characters, or one more than the 65530 a sheet may have.
+    Link,
 }
 
 impl Wrong {
@@ -85,6 +93,10 @@ impl Wrong {
             Self::Array => "array",
             Self::Header => "header",
             Self::Styles => "styles",
+            Self::Format => "format",
+            Self::Size => "size",
+            Self::Total => "total",
+            Self::Link => "link",
         }
     }
 }
@@ -117,6 +129,8 @@ pub enum Error {
     },
     /// No encoding is called that.
     UnknownEncoding(String),
+    /// A character that cannot be what this option of a CSV file is for, as a letter between the columns.
+    BadOption(&'static str),
     /// There is no such sheet, or none at all.
     NoSheet,
     /// The table has no row of names.
@@ -144,6 +158,8 @@ pub enum Error {
     BadData {
         /// The mark as it stands in the template.
         mark: String,
+        /// Which rows of the lists around the mark were being filled in, from 1, the outermost list first.
+        rows: Vec<usize>,
     },
 }
 
@@ -165,6 +181,7 @@ impl Error {
             Self::BadText { .. } => "bad_text",
             Self::OpenQuote { .. } => "open_quote",
             Self::UnknownEncoding(_) => "unknown_encoding",
+            Self::BadOption(_) => "bad_option",
             Self::NoSheet => "no_sheet",
             Self::NoHeader => "no_header",
             Self::BadName(_) => "bad_name",
@@ -186,11 +203,18 @@ impl fmt::Display for Error {
             Self::Damaged { part } if part.is_empty() => Ok(()),
             Self::Damaged { part: what }
             | Self::Refused { part: what }
-            | Self::BadData { mark: what }
             | Self::UnknownEncoding(what)
             | Self::BadName(what) => write!(f, ": {what}"),
+            Self::BadOption(what) => write!(f, ": {what}"),
             #[cfg(feature = "template")]
             Self::BadTemplate(problem) => write!(f, ": {problem}"),
+            Self::BadData { mark, rows } => {
+                write!(f, ": {mark}")?;
+                for (n, row) in rows.iter().enumerate() {
+                    write!(f, "{} {row}", if n == 0 { " in row" } else { "," })?;
+                }
+                Ok(())
+            }
             Self::TooLarge(limit) => write!(f, ": {}", limit.code()),
             Self::BadText { line } | Self::OpenQuote { line } => write!(f, ": line {line}"),
             Self::NoSheet | Self::NoHeader | Self::Password => Ok(()),

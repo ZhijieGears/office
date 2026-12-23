@@ -3,12 +3,14 @@
 mod broken;
 mod common;
 mod csv;
+mod deep;
 #[cfg(feature = "document")]
 mod document;
 #[cfg(feature = "edit")]
 mod edit;
 #[cfg(feature = "formats")]
 mod formats;
+mod growth;
 mod kinds;
 mod looks;
 #[cfg(feature = "password")]
@@ -19,3 +21,4 @@ mod sheet;
 #[cfg(feature = "template")]
 mod word;
 mod write;
+mod xml;

@@ -310,3 +310,86 @@ fn a_file_is_written_as_a_country_reads_it() {
     };
     assert!(write(&all).starts_with("\"a\";\"b\"\r\n\"-1234,50\";\"0,5\"\r\n\"7\";\"x,=1\"\r\n"));
 }
+
+/// Spreadsheets drop control characters, and reckon what is behind them.
+#[test]
+fn no_control_character_hides_a_formula() {
+    let options = CsvOptions {
+        mark: false,
+        ..CsvOptions::default()
+    };
+    for hidden in [
+        "\0=1+1",
+        "\u{1}=1+1",
+        "\u{b}\0@x",
+        "\u{7f}+1",
+        "\u{85}-1",
+        "\t=1",
+        "\r=1",
+    ] {
+        let got = String::from_utf8(written(&options, &[&[hidden]]).unwrap()).unwrap();
+        let cell = got.split_once("\r\n").unwrap().1;
+        assert!(
+            cell.trim_start_matches('"')
+                .starts_with(&format!("'{hidden}")),
+            "{got:?}"
+        );
+    }
+}
+
+/// A character that a cell itself may be made of cannot part them.
+#[test]
+fn a_file_is_not_parted_by_what_is_in_its_cells() {
+    for (delimiter, decimal, wrong) in [
+        (b'"', b'.', "delimiter"),
+        (b'\n', b'.', "delimiter"),
+        (b'1', b'.', "delimiter"),
+        (0xE9, b'.', "delimiter"),
+        (b',', b'0', "decimal"),
+    ] {
+        let options = CsvOptions {
+            delimiter,
+            decimal,
+            ..CsvOptions::default()
+        };
+        assert_eq!(
+            written(&options, &[]).unwrap_err(),
+            format!("bad_option: {wrong}")
+        );
+    }
+    for (csv, wrong) in [
+        (
+            Csv {
+                delimiter: Some(b'"'),
+                ..Csv::default()
+            },
+            "delimiter",
+        ),
+        (
+            Csv {
+                delimiter: Some(b'\n'),
+                ..Csv::default()
+            },
+            "delimiter",
+        ),
+        (
+            Csv {
+                quote: Some(b'a'),
+                ..Csv::default()
+            },
+            "quote",
+        ),
+        (
+            Csv {
+                escape: Some(0xE9),
+                ..Csv::default()
+            },
+            "escape",
+        ),
+    ] {
+        assert_eq!(
+            read(b"a,b".to_vec(), &with(csv)).unwrap_err(),
+            format!("bad_option: {wrong}")
+        );
+    }
+}

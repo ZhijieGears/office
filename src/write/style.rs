@@ -1,9 +1,11 @@
 //! How cells look, and the part of a workbook that says so.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::io::Write;
 
 use super::{HEAD, MAIN};
+use crate::error::Wrong;
 use crate::xml::escape;
 
 /// Where a text stands in its cell.
@@ -107,7 +109,61 @@ pub(crate) struct Looks {
     all: Vec<Look>,
     by: HashMap<Look, u32>,
     /// Looks of rules, which say only what is different.
-    rules: Vec<Style>,
+    rules: List<Style>,
+}
+
+/// Things that are kept once, by their numbers.
+#[derive(Debug)]
+struct List<T> {
+    all: Vec<T>,
+    by: HashMap<T, usize>,
+}
+
+impl<T: Clone + Eq + Hash> List<T> {
+    fn new(all: impl IntoIterator<Item = T>) -> Self {
+        let mut list = Self {
+            all: Vec::new(),
+            by: HashMap::new(),
+        };
+        for one in all {
+            list.place(one);
+        }
+        list
+    }
+
+    /// Where something is; put at the end if it is not there.
+    fn place(&mut self, one: T) -> usize {
+        if let Some(n) = self.by.get(&one) {
+            return *n;
+        }
+        let n = self.all.len();
+        self.all.push(one.clone());
+        self.by.insert(one, n);
+        n
+    }
+}
+
+/// Whether a workbook opens with a number format: what it begins ends, and it is not too long.
+pub(crate) fn formats(format: &str) -> bool {
+    let mut parts = 1;
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        let whole = match c {
+            ';' => {
+                parts += 1;
+                parts <= 4
+            }
+            '"' => chars.any(|c| c == '"'),
+            '[' => chars.any(|c| c == ']'),
+            // What is behind these is shown as it stands, left free or repeated.
+            '\\' | '_' | '*' => chars.next().is_some(),
+            _ => true,
+        };
+        if !whole {
+            return false;
+        }
+    }
+    format.encode_utf16().count() <= 255 && format.chars().all(crate::xml::allowed)
 }
 
 /// More a workbook cannot have.
@@ -119,53 +175,55 @@ impl Looks {
         Self {
             all: vec![Look::default()],
             by: HashMap::from([(Look::default(), 0)]),
-            rules: Vec::new(),
+            rules: List::new([]),
         }
     }
 
-    /// The number of a look; none if there are too many.
-    pub fn of(&mut self, look: Look) -> Option<u32> {
+    /// The number of a look.
+    pub fn of(&mut self, look: Look) -> Result<u32, Wrong> {
         if let Some(n) = self.by.get(&look) {
-            return Some(*n);
+            return Ok(*n);
+        }
+        if look.style.format.as_deref().is_some_and(|f| !formats(f)) {
+            return Err(Wrong::Format);
         }
         let n = self.all.len();
         if n >= MOST {
-            return None;
+            return Err(Wrong::Styles);
         }
         self.all.push(look.clone());
         self.by.insert(look, n as u32);
-        Some(n as u32)
+        Ok(n as u32)
     }
 
-    pub fn rule(&mut self, style: &Style) -> usize {
-        let at = self.rules.iter().position(|s| s == style);
-        at.unwrap_or_else(|| {
-            self.rules.push(style.clone());
-            self.rules.len() - 1
-        })
+    pub fn rule(&mut self, style: &Style) -> Result<usize, Wrong> {
+        if style.format.as_deref().is_some_and(|f| !formats(f)) {
+            return Err(Wrong::Format);
+        }
+        Ok(self.rules.place(style.clone()))
     }
 
     pub fn written(&self) -> Vec<u8> {
         let mut out = format!("{HEAD}<styleSheet xmlns=\"{MAIN}\">").into_bytes();
-        let mut formats: Vec<&str> = Vec::new();
-        let mut fonts = vec![font(&Style::default())];
-        let mut fills = vec![
+        let mut formats: List<&str> = List::new([]);
+        let mut fonts = List::new([font(&Style::default())]);
+        let mut fills = List::new([
             "<patternFill patternType=\"none\"/>".to_owned(),
             "<patternFill patternType=\"gray125\"/>".to_owned(),
-        ];
-        let mut borders = vec![border(None)];
+        ]);
+        let mut borders = List::new([border(None)]);
         let mut cells = Vec::new();
         for Look { style, open } in &self.all {
             let format = match style.format.as_deref() {
                 None | Some("") => 0,
-                Some(format) => known(format).unwrap_or_else(|| 164 + place(&mut formats, format)),
+                Some(format) => known(format).unwrap_or_else(|| 164 + formats.place(format)),
             };
-            let font = place(&mut fonts, font(style));
+            let font = fonts.place(font(style));
             let fill = style.fill.map_or(0, |rgb| {
                 let rgb = color(rgb);
-                place(&mut fills, format!("<patternFill patternType=\"solid\"><fgColor rgb=\"{rgb}\"/><bgColor indexed=\"64\"/></patternFill>"))
+                fills.place(format!("<patternFill patternType=\"solid\"><fgColor rgb=\"{rgb}\"/><bgColor indexed=\"64\"/></patternFill>"))
             });
-            let border = place(&mut borders, border(style.border));
+            let border = borders.place(border(style.border));
             // Writing into a Vec never fails.
             let _ = write!(
                 cells,
@@ -218,9 +276,9 @@ impl Looks {
             }
             cells.extend_from_slice(b"</xf>");
         }
-        if !formats.is_empty() {
-            let _ = write!(out, "<numFmts count=\"{}\">", formats.len());
-            for (n, format) in formats.iter().enumerate() {
+        if !formats.all.is_empty() {
+            let _ = write!(out, "<numFmts count=\"{}\">", formats.all.len());
+            for (n, format) in formats.all.iter().enumerate() {
                 let _ = write!(out, "<numFmt numFmtId=\"{}\" formatCode=\"", 164 + n);
                 escape(format, &mut out);
                 out.extend_from_slice(b"\"/>");
@@ -228,9 +286,9 @@ impl Looks {
             out.extend_from_slice(b"</numFmts>");
         }
         for (all, many, one) in [
-            (&fonts, "fonts", "font"),
-            (&fills, "fills", "fill"),
-            (&borders, "borders", "border"),
+            (&fonts.all, "fonts", "font"),
+            (&fills.all, "fills", "fill"),
+            (&borders.all, "borders", "border"),
         ] {
             let _ = write!(out, "<{many} count=\"{}\">", all.len());
             for inside in all {
@@ -245,9 +303,9 @@ impl Looks {
         );
         out.extend_from_slice(&cells);
         out.extend_from_slice(b"</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>");
-        if !self.rules.is_empty() {
-            let _ = write!(out, "<dxfs count=\"{}\">", self.rules.len());
-            for (n, style) in self.rules.iter().enumerate() {
+        if !self.rules.all.is_empty() {
+            let _ = write!(out, "<dxfs count=\"{}\">", self.rules.all.len());
+            for (n, style) in self.rules.all.iter().enumerate() {
                 out.extend_from_slice(b"<dxf>");
                 rule(300 + n, style, &mut out);
                 out.extend_from_slice(b"</dxf>");
@@ -257,15 +315,6 @@ impl Looks {
         out.extend_from_slice(b"</styleSheet>");
         out
     }
-}
-
-/// Where something is in a list; put at its end if it is not there.
-fn place<T: PartialEq>(all: &mut Vec<T>, one: T) -> usize {
-    let at = all.iter().position(|o| *o == one);
-    at.unwrap_or_else(|| {
-        all.push(one);
-        all.len() - 1
-    })
 }
 
 /// The numbers of formats every workbook has. The two for days and times look as the reader's country writes them.

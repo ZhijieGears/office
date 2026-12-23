@@ -24,6 +24,8 @@
     )
 )]
 
+#[cfg(feature = "edit")]
+mod areas;
 #[cfg(any(feature = "edit", feature = "template"))]
 mod book;
 mod compound;
@@ -36,6 +38,7 @@ mod error;
 #[cfg(feature = "template")]
 mod fill;
 mod formula;
+mod functions;
 mod kind;
 mod number;
 mod package;

@@ -2,13 +2,15 @@
 
 pub(crate) mod behind;
 mod book;
-mod csv;
+pub(crate) mod csv;
 mod rules;
 mod style;
 
 pub use behind::{Chart, ChartKind};
-pub(crate) use book::{ROWS, TEXT, characters, letters, wide};
+pub(crate) use book::{LINKS, ROWS, TEXT, characters, leads, letters, wide};
+pub(crate) use rules::kept;
 pub use rules::{Check, When};
+pub(crate) use style::formats;
 pub use style::{Align, Border, Style};
 
 use std::io::Write;
@@ -185,10 +187,10 @@ impl Column {
         self
     }
 
-    /// Makes it so many digits wide; without, as wide as its longest text among the first thousand rows, from 8 to 60.
+    /// Makes it so many digits wide, at most 255; without, as wide as its longest text among the first thousand rows, from 8 to 60.
     #[must_use]
     pub fn width(mut self, digits: f64) -> Self {
-        self.width = Some(digits.clamp(0.0, 255.0));
+        self.width = Some(digits);
         self
     }
 
@@ -443,15 +445,15 @@ impl Default for WorkbookOptions {
 /// How a CSV file is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CsvOptions {
-    /// What stands between the columns; an ASCII character.
+    /// What stands between the columns: an ASCII character, but no letter, digit, quote, line end, `+`, `-` or `.`.
     pub delimiter: u8,
     /// A name of the Encoding Standard. UTF-8 has its mark in front, without which Excel takes it for something else.
     pub encoding: String,
     /// Whether UTF-8 has that mark.
     pub mark: bool,
-    /// Puts `'` in front of a text that begins with `=`, `+`, `-`, `@`, their full-width forms, a tab or a line end, which spreadsheets would reckon as a formula.
+    /// Puts `'` in front of a text that begins with `=`, `+`, `-`, `@`, their full-width forms, a tab or a line end, or any other control character, which spreadsheets would reckon as a formula.
     pub guard: bool,
-    /// What stands before the decimals of numbers and amounts: Excel reads a file as its own country writes, `,` in most of Europe, and then `;` between the columns.
+    /// What stands before the decimals of numbers and amounts, `.` or `,`: Excel reads a file as its own country writes, `,` in most of Europe, and then `;` between the columns.
     pub decimal: u8,
     /// Puts quotes around every cell, for programs that want them.
     pub quote_all: bool,

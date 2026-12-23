@@ -1,10 +1,12 @@
 //! What the parts of an Office file say of each other.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 
 use crate::error::Error;
 use crate::scan::{Scan, Token};
 use crate::tree::{Piece, Tree, Walk, What, tag};
+use crate::xml::Whose;
 use crate::zip::{Directory, key};
 
 /// A line from one part to another.
@@ -46,20 +48,51 @@ pub(crate) fn resolve(from: &str, target: &str) -> String {
     path.join("/")
 }
 
+/// All relations of a part, in their order.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Relations {
+    pub all: Vec<Relation>,
+    places: HashMap<String, usize>,
+}
+
+impl Relations {
+    pub fn get(&self, id: &str) -> Option<&Relation> {
+        self.all.get(*self.places.get(id)?)
+    }
+
+    /// The part a relation leads to; none where it leads out of the file.
+    pub fn part(&self, id: &str) -> Option<&str> {
+        let found = self.get(id).filter(|r| !r.outside);
+        found.map(|r| r.target.as_str())
+    }
+
+    /// The first part of a kind.
+    pub fn first(&self, kind: &str) -> Option<&str> {
+        self.of(kind).next()
+    }
+
+    /// All parts of a kind.
+    pub fn of(&self, kind: &str) -> impl Iterator<Item = &str> {
+        let all = self.all.iter();
+        all.filter(move |r| r.kind == kind && !r.outside)
+            .map(|r| r.target.as_str())
+    }
+}
+
 /// The relations of a part; none where it has no such part.
 pub(crate) fn relations<R: Read + Seek>(
     scan: &mut Scan<R>,
     directory: &Directory,
     part: &str,
-) -> Result<Vec<Relation>, Error> {
-    let mut all = Vec::new();
+) -> Result<Relations, Error> {
+    let mut all = Relations::default();
     let Some(entry) = directory.find(&relations_of(part)) else {
         return Ok(all);
     };
-    scan.open(entry)?;
+    scan.open(entry, Whose::Same)?;
     loop {
         match scan.next()? {
-            Token::Tag if scan.tag().local() == b"Relationship" => {
+            Token::Tag if scan.tag().local() == b"Relationship" && !scan.tag().closes() => {
                 let tag = scan.tag();
                 let outside = tag.get(b"TargetMode") == Some(b"External");
                 let (Some(id), Some(kind), Some(target)) =
@@ -67,7 +100,8 @@ pub(crate) fn relations<R: Read + Seek>(
                 else {
                     return Err(scan.stream.damaged());
                 };
-                all.push(Relation {
+                all.places.entry(id.clone()).or_insert(all.all.len());
+                all.all.push(Relation {
                     id,
                     kind: kind.rsplit('/').next().unwrap_or_default().to_owned(),
                     target: if outside {
@@ -104,12 +138,15 @@ impl Types {
         let Some(entry) = directory.find(TYPES) else {
             return Ok(None);
         };
-        scan.open(entry)?;
+        scan.open(entry, Whose::Same)?;
         let mut types = Self::default();
         loop {
             match scan.next()? {
                 Token::Tag => {
                     let tag = scan.tag();
+                    if tag.closes() {
+                        continue;
+                    }
                     let (list, name) = match tag.local() {
                         b"Override" => (&mut types.parts, tag.text(b"PartName")),
                         b"Default" => (&mut types.ends, tag.text(b"Extension")),
@@ -141,10 +178,26 @@ pub(crate) fn main_part<R: Read + Seek>(
     directory: &Directory,
 ) -> Result<Option<String>, Error> {
     let relations = relations(scan, directory, "")?;
-    let main = relations
-        .into_iter()
-        .find(|r| r.kind == "officeDocument" && !r.outside);
-    Ok(main.map(|r| r.target))
+    Ok(relations.first("officeDocument").map(str::to_owned))
+}
+
+/// The beginning of names no part has: a file that was made so once may be taken again.
+#[cfg(any(feature = "edit", feature = "template"))]
+pub(crate) fn unused(directory: &Directory, tag: &str) -> String {
+    let begin = format!("/{tag}");
+    let mut used = HashSet::new();
+    for entry in &directory.entries {
+        for (at, _) in entry.name.match_indices(&begin) {
+            let rest = entry.name.get(at + begin.len()..).unwrap_or_default();
+            let end = rest.find(|c: char| !c.is_ascii_digit());
+            used.extend(
+                rest.get(..end.unwrap_or(rest.len()))
+                    .and_then(|n| n.parse::<u32>().ok()),
+            );
+        }
+    }
+    let n = (0..).find(|n| !used.contains(n)).unwrap_or(0);
+    format!("{tag}{n}")
 }
 
 /// Whether the types say what parts are whose names end so.
@@ -193,9 +246,7 @@ pub(crate) fn add(before: Option<&[u8]>, lines: &[String], empty: impl Fn() -> S
         .unwrap_or_else(|| open.strip_suffix(b">").unwrap_or(open));
     out.extend_from_slice(open);
     out.push(b'>');
-    for kid in tree.kids(root) {
-        tree.write(*kid, &mut out);
-    }
+    tree.write_inside(root, &mut out);
     for line in lines {
         out.push(b'<');
         out.extend_from_slice(prefix.as_bytes());

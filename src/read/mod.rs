@@ -15,7 +15,7 @@ mod xls;
 #[cfg(feature = "formats")]
 mod xlsb;
 
-pub(crate) use book::letters;
+pub(crate) use book::{column, letters};
 pub use habits::{Habits, Order, Seen};
 pub use picture::Picture;
 
@@ -230,7 +230,7 @@ struct Line {
     hidden: bool,
     text: String,
     slots: Vec<(Slot, u32)>,
-    /// Columns with formulas, and where those stand in `text`.
+    /// Columns with formulas, in their order, and where those stand in `text`.
     formulas: Vec<(u32, u32, u32)>,
 }
 
@@ -473,7 +473,13 @@ impl<'a> Row<'a> {
     /// The formula of a cell without its `=`, if [`ReadOptions::formulas`] asked for them. A cell that has one and is empty was never reckoned by a program.
     pub fn formula(&self, column: usize) -> Option<&'a str> {
         let line = self.line;
-        let found = line.formulas.iter().find(|(c, ..)| *c as usize == column)?;
+        let at = line
+            .formulas
+            .partition_point(|(c, ..)| (*c as usize) < column);
+        let found = line
+            .formulas
+            .get(at)
+            .filter(|(c, ..)| *c as usize == column)?;
         line.text.get(found.1 as usize..found.2 as usize)
     }
 
@@ -783,6 +789,8 @@ impl<R: Read + Seek> Reader<R> {
             if !self.body.next(&mut self.line)? {
                 return Ok(false);
             }
+            // Nearly every file has them in order already.
+            self.line.formulas.sort_by_key(|(column, ..)| *column);
             if let Some(repeats) = &mut self.repeats {
                 repeats.fill(&mut self.line)?;
             }

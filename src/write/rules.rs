@@ -1,5 +1,6 @@
 //! What may be typed into a column, and what stands out in it.
 
+use std::borrow::Cow;
 use std::io::Write;
 
 use jiff::civil::Date;
@@ -8,6 +9,7 @@ use super::style::Looks;
 use super::{Column, Style};
 use crate::date;
 use crate::error::Wrong;
+use crate::functions;
 use crate::number;
 use crate::xml::escape;
 
@@ -76,7 +78,16 @@ pub(crate) enum Shade {
 
 /// The most characters of a hint, and of a formula.
 const HINT: usize = 255;
-pub(crate) const FORMULA: usize = 8192;
+const FORMULA: usize = 8192;
+
+/// A formula as a workbook keeps it, before XML.
+pub(crate) fn kept(formula: &str) -> Result<Cow<'_, str>, Wrong> {
+    let formula = formula.strip_prefix('=').unwrap_or(formula);
+    if formula.is_empty() || (formula.len() > FORMULA && long(formula, FORMULA).is_err()) {
+        return Err(Wrong::Long);
+    }
+    Ok(functions::kept(formula))
+}
 
 fn escaped(text: &str) -> String {
     let mut out = Vec::new();
@@ -93,9 +104,8 @@ fn long(text: &str, most: usize) -> Result<(), Wrong> {
 
 /// A formula as it stands in a file, for the first of its rows.
 fn formula(text: &str, row: u32) -> Result<String, Wrong> {
-    long(text, FORMULA)?;
-    let text = text.strip_prefix('=').unwrap_or(text);
-    Ok(escaped(&text.replace("{row}", &row.to_string())))
+    let text = text.replace("{row}", &row.to_string());
+    Ok(escaped(&kept(&text)?))
 }
 
 /// A text within a formula.
@@ -226,7 +236,7 @@ pub(crate) fn standing(
         When::Formula(text) => ("expression", String::new(), formula(text, first)?),
     };
     *at += 1;
-    let look = looks.rule(style);
+    let look = looks.rule(style)?;
     let _ = write!(
         out,
         "<conditionalFormatting sqref=\"{left}{first}:{right}{last}\"><cfRule type=\"{kind}\" dxfId=\"{look}\" priority=\"{at}\"{more}>"

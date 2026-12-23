@@ -53,8 +53,9 @@ pub(super) fn encoding<R: Read + Seek>(
             break;
         }
     }
+    let country = country.map(str::to_ascii_lowercase);
     let country = country.filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_lowercase()));
-    let guess = detector.guess(country.map(str::as_bytes), Utf8Detection::Deny);
+    let guess = detector.guess(country.as_deref().map(str::as_bytes), Utf8Detection::Deny);
     // GBK is read as GB 18030, which has all of it: only one of the names is said.
     let guess = match guess {
         g if g == UTF_8 => WINDOWS_1252,

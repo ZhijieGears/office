@@ -136,7 +136,7 @@ fn a_mark_becomes_its_text() {
         "<w:p>[=1</w:t><w:tab/><w:t xml:space=\"preserve\">one</w:t><w:br/><w:t xml:space=\"preserve\">two]</w:p>"
     );
     assert_eq!(fill(&p("{{lines}}")), "bad_data: {{lines}}");
-    assert_eq!(fill(&p("{{#name}}{{/name}}")), "bad_data: {{#name}}");
+    assert_eq!(fill(&p("{{#name}}x{{/name}}")), "bad_data: {{#name}}");
     assert_eq!(fill(&p("{{image:name}}")), "bad_data: {{image:name}}");
 }
 
@@ -376,7 +376,7 @@ fn every_wrong_mark_is_said_with_its_place() {
             "",
         ),
         (
-            p(&("{{#a}}".repeat(33) + &"{{/a}}".repeat(33))),
+            p(&("{{#a}}".repeat(33) + "x" + &"{{/a}}".repeat(33))),
             Fault::TooDeep,
             "{{#a}}",
         ),

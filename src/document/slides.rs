@@ -7,14 +7,14 @@ use super::{
     TableRow,
 };
 use crate::error::{Error, Limit};
-use crate::package::Relation;
+use crate::package::Relations;
 use crate::xml::Tag;
 
 type Done = Result<(), Error>;
 
 struct Making<'c, 'f> {
     parts: &'c mut Parts<'f>,
-    relations: Vec<Relation>,
+    relations: Relations,
     pictures: bool,
     document: &'c mut Document,
 }
@@ -53,14 +53,13 @@ pub(super) fn read(
         }
         x.each(&mut |_, tag| {
             let id = related(tag, b"id");
-            let found = relations.iter().find(|r| r.id == id && !r.outside);
-            slides.extend(found.map(|r| r.target.clone()));
+            slides.extend(relations.part(&id).map(str::to_owned));
             Ok(())
         })
     })?;
     let mut making = Making {
         parts,
-        relations: Vec::new(),
+        relations: Relations::default(),
         pictures: options.pictures,
         document,
     };
@@ -123,7 +122,6 @@ impl Making<'_, '_> {
     fn shapes(&mut self, x: &mut Walker<'_>, out: &mut Vec<Block>) -> Done {
         x.each(&mut |x, tag| match tag.local() {
             b"grpSp" => self.shapes(x, out),
-            b"AlternateContent" => super::word::choice(x, &mut |x| self.shapes(x, out)),
             b"sp" | b"cxnSp" | b"pic" | b"graphicFrame" => self.shape(x, out),
             _ => Ok(()),
         })
@@ -198,8 +196,7 @@ impl Making<'_, '_> {
                     }
                     b"relIds" => {
                         let id = related(tag, b"dm");
-                        let found = self.relations.iter().find(|r| r.id == id && !r.outside);
-                        if let Some(part) = found.map(|r| r.target.clone()) {
+                        if let Some(part) = self.relations.part(&id).map(str::to_owned) {
                             let words = self.parts.read(&part)?.unwrap_or_default();
                             if !words.is_empty() {
                                 diagram(&words, &part, out)?;
@@ -386,7 +383,7 @@ fn numbered(n: u32, way: &str) -> String {
 }
 
 /// What may stand in a paragraph of a drawing.
-fn piece(x: &mut Walker<'_>, tag: Tag<'_>, relations: &[Relation], out: &mut Paragraph) -> Done {
+fn piece(x: &mut Walker<'_>, tag: Tag<'_>, relations: &Relations, out: &mut Paragraph) -> Done {
     match tag.local() {
         b"r" | b"fld" => {
             let from = out.text.len();
@@ -405,7 +402,7 @@ fn piece(x: &mut Walker<'_>, tag: Tag<'_>, relations: &[Relation], out: &mut Par
                     x.each(&mut |_, tag| {
                         if tag.local() == b"hlinkClick" {
                             let id = related(tag, b"id");
-                            let found = relations.iter().find(|r| r.id == id && r.outside);
+                            let found = relations.get(&id).filter(|r| r.outside);
                             said.extend(found.map(|r| Marked::Link(r.target.clone())));
                         }
                         Ok(())
@@ -436,9 +433,6 @@ fn piece(x: &mut Walker<'_>, tag: Tag<'_>, relations: &[Relation], out: &mut Par
             Ok(())
         }
         b"m" | b"oMath" | b"oMathPara" => super::word::math(x, &mut out.text),
-        b"AlternateContent" => super::word::choice(x, &mut |x| {
-            x.each(&mut |x, tag| piece(x, tag, relations, out))
-        }),
         _ => Ok(()),
     }
 }
@@ -459,7 +453,7 @@ pub(super) fn diagram(bytes: &[u8], part: &str, out: &mut Vec<Block>) -> Done {
                         return Ok(());
                     }
                     let mut paragraph = Paragraph::default();
-                    x.each(&mut |x, tag| piece(x, tag, &[], &mut paragraph))?;
+                    x.each(&mut |x, tag| piece(x, tag, &Relations::default(), &mut paragraph))?;
                     if !paragraph.text.trim().is_empty() {
                         paragraph.role = Role::Item(0);
                         paragraph.label = "•".to_owned();

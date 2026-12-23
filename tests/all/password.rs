@@ -82,3 +82,21 @@ fn a_file_without_a_lock_is_none() {
         "wrong_kind: Locked"
     );
 }
+
+/// Whoever changes a byte without the password is found out, wherever it is.
+#[test]
+fn a_file_that_was_changed_is_not_opened() {
+    let file = data("xlsx/openpyxl.xlsx");
+    let locked = lock(&file, "x", &random()).unwrap();
+    let mut found = 0;
+    for part in 1..8 {
+        let mut changed = locked.clone();
+        changed[locked.len() * part / 8] ^= 1;
+        // What lies between the parts may change: nothing of the file stands there.
+        match unlock(&changed, "x") {
+            Ok(back) => assert_eq!(back, file),
+            Err(e) => found += usize::from(e.to_string() == "damaged: EncryptedPackage"),
+        }
+    }
+    assert!(found > 1, "{found}");
+}

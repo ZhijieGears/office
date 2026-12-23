@@ -11,7 +11,7 @@ mod rows;
 mod sheet;
 mod word;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Cursor, Write};
 
 use flate2::{Compress, Compression};
@@ -22,16 +22,17 @@ pub use marks::{Asked, Fault, Field, Fields, Part, Place, Problem, Sort};
 
 use crate::book::{self, Styles};
 use crate::error::{Error, Limit};
-use crate::kind::{Kind, kind};
-use crate::package::{self, Relation, TYPES, relations_of};
+use crate::kind::{self, Kind};
+use crate::package::{self, Relations, TYPES, relations_of};
 use crate::picture::{Look, Size, blip};
 use crate::scan::Scan;
-use crate::tree::Tree;
+use crate::tree::{Tree, one_way};
+use crate::xml::{Tag, narrow};
 use crate::zip::{self, Directory, Packed, Stream, key};
 use data::{Found, Scope};
 use mark::Act;
 use marks::Marks;
-use sheet::{Book, Follows, Raw};
+use sheet::{Book, Follows, Ground, Moved, Raw};
 use word::{Bad, Page};
 
 /// Bytes gathered before they are packed.
@@ -107,18 +108,25 @@ impl Files<'_> {
         self.directory.find(part).is_some()
     }
 
+    /// A part of XML, in UTF-8.
     fn read(&mut self, part: &str) -> Result<Vec<u8>, Error> {
         let entry = self.directory.find(part);
         let entry = entry.ok_or_else(|| Error::damaged(part))?;
-        self.scan.stream.whole(entry, self.most)
+        self.scan.stream.whole(entry, self.most).map(narrow)
     }
 
-    fn relations(&mut self, part: &str) -> Result<Vec<Relation>, Error> {
+    fn relations(&mut self, part: &str) -> Result<Relations, Error> {
         package::relations(&mut self.scan, &self.directory, part)
     }
 
     fn becomes(&mut self, part: &str, held: Held) {
         self.taken.insert(key(part), Some(held));
+    }
+
+    /// Takes elements out of a part.
+    fn without(&mut self, part: &str, is: &dyn Fn(Tag<'_>) -> bool) -> Result<(), Error> {
+        let bytes = without(self.read(part)?, part, is)?;
+        self.put(part, &bytes)
     }
 
     fn put(&mut self, part: &str, bytes: &[u8]) -> Result<(), Error> {
@@ -135,7 +143,7 @@ fn pack(bytes: &[u8]) -> Result<Packed, Error> {
 impl Template {
     /// Reads a `.docx`, `.dotx`, `.xlsx` or `.xltx`. What is wrong with its marks is no error: see [`Template::problems`].
     pub fn open(file: &[u8], options: &TemplateOptions) -> Result<Self, Error> {
-        let kind = kind(Cursor::new(file))?;
+        let kind = kind::of(&mut Cursor::new(file))?;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "only four kinds are templates"
@@ -159,17 +167,14 @@ impl Template {
         let mut template = Self {
             kind: if word { Kind::Docx } else { Kind::Xlsx },
             options: options.clone(),
-            marks: Marks {
-                words: options.words.clone(),
-                ..Marks::default()
-            },
+            marks: Marks::new(options),
             parts: Vec::new(),
             pages: Vec::new(),
             book: Book::default(),
             relations: HashMap::new(),
             drawings: HashMap::new(),
             types: Vec::new(),
-            tag: files.tag(),
+            tag: package::unused(&files.directory, "filled"),
         };
         template.links(&mut files)?;
         template.types = files.read(TYPES)?;
@@ -272,14 +277,16 @@ impl Template {
             tag: self.tag.clone(),
             out: Vec::with_capacity(FULL * 2),
             drawings: 0,
-            media: Vec::new(),
-            here: Vec::new(),
+            media: Media::default(),
+            here: BTreeSet::new(),
+            held: 0,
             repeats: self.options.repeats,
             left: self.options.output,
         };
         let scope = Scope::new(data);
         let mut zip = zip::Writer::new(out, 3);
-        let moved = render.moved(&self.book, &scope)?;
+        let laid = render.laid(&self.book, &scope)?;
+        let moved = Moved::new(&self.book, &laid);
         let mut relations: Vec<(String, Vec<Link>)> = Vec::new();
         let mut types: Vec<String> = Vec::new();
         for (name, held) in &self.parts {
@@ -341,16 +348,20 @@ impl Template {
             }
         }
         // Drawings that were to get a picture and got none.
+        let written: HashSet<String> = relations.iter().map(|(part, _)| key(part)).collect();
         for (name, held) in &self.parts {
             if let Held::Drawing = held
-                && !relations.iter().any(|(part, _)| key(part) == key(name))
+                && !written.contains(&key(name))
             {
                 let bytes = self.drawing(name, &moved).unwrap_or_default();
                 zip.part(name, &bytes)?;
                 relations.push((name.clone(), Vec::new()));
             }
         }
-        for media in &render.media {
+        if moved.too_long() {
+            return Err(Error::TooLarge(Limit::Output));
+        }
+        for media in &render.media.all {
             zip.part(&media.part(self.folder()), media.bytes)?;
         }
         for (part, links) in &relations {
@@ -366,7 +377,7 @@ impl Template {
             });
             zip.part(&relations_of(part), &bytes)?;
         }
-        for media in &render.media {
+        for media in &render.media.all {
             let end = media.look.format.extension();
             let line = format!("<Default Extension=\"{end}\" ContentType=\"image/{end}\"/>");
             if !types.contains(&line) && !package::knows(&self.types, end) {
@@ -382,11 +393,7 @@ impl Template {
 
     /// The drawing of a sheet as it is before pictures are put into it.
     fn drawing(&self, part: &str, moved: &sheet::Moved<'_>) -> Option<Vec<u8>> {
-        let follower = self
-            .book
-            .followers
-            .iter()
-            .find(|f| key(&f.part) == key(part));
+        let follower = self.book.follower(part);
         match follower {
             Some(follower) if self.book.moves() => Some(moved.follower(follower)),
             _ => self.drawings.get(&key(part)).cloned(),
@@ -414,10 +421,11 @@ impl Template {
             })
             .collect();
         for part in parts {
-            for relation in files.relations(&part)? {
+            let mut attached = HashSet::new();
+            for relation in files.relations(&part)?.all {
                 let refused = match relation.kind.as_str() {
                     "attachedTemplate" => {
-                        self.detach(files, &part, &relation.id)?;
+                        attached.insert(relation.id);
                         false
                     }
                     "hyperlink" => false,
@@ -432,32 +440,21 @@ impl Template {
                     return Err(Error::Refused { part });
                 }
             }
-        }
-        Ok(())
-    }
-
-    fn detach(&self, files: &mut Files<'_>, part: &str, id: &str) -> Result<(), Error> {
-        for (name, local) in [
-            (part.to_owned(), &b"attachedTemplate"[..]),
-            (relations_of(part), b"Relationship"),
-        ] {
-            let mut tree = tree_of(files.read(&name)?, &name)?;
-            for node in tree.all(0) {
-                let is = tree.local(node) == local
-                    && (local != b"Relationship"
-                        || tree.tag(node).text(b"Id").as_deref() == Some(id));
-                if is {
-                    tree.remove(node);
-                }
+            if !attached.is_empty() {
+                files.without(&part, &|t| t.local() == b"attachedTemplate")?;
+                files.without(&relations_of(&part), &|t| {
+                    t.local() == b"Relationship"
+                        && t.text(b"Id").is_some_and(|id| attached.contains(&id))
+                })?;
             }
-            files.put(&name, &tree.written())?;
         }
         Ok(())
     }
 
     fn word(&mut self, files: &mut Files<'_>, main: &str) -> Result<(), Error> {
         let mut parts = vec![(main.to_owned(), Part::Document)];
-        for relation in files.relations(main)? {
+        let mut known = HashSet::from([key(main)]);
+        for relation in files.relations(main)?.all {
             let part = match relation.kind.as_str() {
                 "header" => Part::Header,
                 "footer" => Part::Footer,
@@ -465,7 +462,7 @@ impl Template {
                 "endnotes" => Part::Endnotes,
                 _ => continue,
             };
-            if !parts.iter().any(|(p, _)| key(p) == key(&relation.target)) {
+            if known.insert(key(&relation.target)) {
                 parts.push((relation.target, part));
             }
         }
@@ -499,14 +496,10 @@ impl Template {
     }
 
     fn excel(&mut self, files: &mut Files<'_>, main: &str) -> Result<(), Error> {
-        let mut workbook = tree_of(files.read(main)?, main)?;
+        let workbook = Tree::own(files.read(main)?);
+        let mut workbook = workbook.ok_or_else(|| Error::damaged(main))?;
         let relations = files.relations(main)?;
-        let of = |kind: &str| {
-            relations
-                .iter()
-                .find(|r| r.kind == kind)
-                .map(|r| r.target.clone())
-        };
+        let of = |kind: &str| relations.first(kind).map(str::to_owned);
         let texts = match of("sharedStrings").filter(|p| files.has(p)) {
             Some(part) => {
                 let bytes = files.read(&part)?;
@@ -514,19 +507,19 @@ impl Template {
             }
             None => HashMap::new(),
         };
-        let (names, from_1904) = book::names(&workbook);
-        self.book = Book::new(from_1904);
+        let (names, from_1904) = book::names(&workbook).ok_or_else(|| Error::damaged(main))?;
         let mut drafts = Vec::new();
         let mut follows: Vec<(String, Follows, Option<usize>)> = Vec::new();
         let mut old = Vec::new();
+        let mut parts = HashSet::new();
         for (name, id) in names {
-            let Some(relation) = relations.iter().find(|r| r.id == id) else {
+            let Some(relation) = relations.get(&id) else {
                 return Err(Error::damaged(main));
             };
             let part = relation.target.clone();
             let mut drawing = None;
             let mut tables = Vec::new();
-            for line in files.relations(&part)? {
+            for line in files.relations(&part)?.all {
                 let sheet = Some(drafts.len());
                 let kind = match line.kind.as_str() {
                     "table" => {
@@ -539,7 +532,7 @@ impl Template {
                         continue;
                     }
                     "drawing" => {
-                        for chart in files.relations(&line.target)? {
+                        for chart in files.relations(&line.target)?.all {
                             if chart.kind == "chart" {
                                 follows.push((chart.target, Follows::Chart, None));
                             }
@@ -557,28 +550,30 @@ impl Template {
                     .retain(|(p, kind, _)| *kind == Follows::Chart || drawing.as_ref() != Some(p));
                 continue;
             }
+            // Two sheets of one part could not be filled in each by itself.
+            if !parts.insert(key(&part)) {
+                return Err(Error::damaged(main));
+            }
+            let bytes = one_way(files.read(&part)?).ok_or_else(|| Error::damaged(&part))?;
             let raw = Raw {
-                bytes: files.read(&part)?,
+                bytes,
                 part,
                 name,
                 tables,
                 drawing,
             };
             let draft = sheet::draft(raw, &texts, &mut self.marks);
-            drafts.push(draft.map_err(|p| Error::damaged(&p))?);
+            drafts.push(draft.map_err(|p| self.broken(&p))?);
         }
-        for relation in &relations {
+        for relation in &relations.all {
             if relation.kind == "pivotCacheDefinition" {
                 follows.push((relation.target.clone(), Follows::Pivot, None));
             }
         }
-        let moving: Vec<bool> = drafts.iter().map(sheet::Draft::moves).collect();
-        let moves = moving.contains(&true);
-        let all: Vec<String> = drafts.iter().map(|d| d.name().to_lowercase()).collect();
-        let find = |name: &str| {
-            let name = name.to_lowercase();
-            all.iter().position(|n| *n == name)
-        };
+        let names: Vec<String> = drafts.iter().map(|d| d.name().to_owned()).collect();
+        let grounds: Vec<Ground> = drafts.iter_mut().map(sheet::Draft::ground).collect();
+        self.book = Book::new(&names, grounds, from_1904);
+        let moves = self.book.moves();
         let part = of("styles").unwrap_or_default();
         let styles = if files.has(&part) {
             files.read(&part)?
@@ -589,8 +584,8 @@ impl Template {
         for draft in drafts {
             let changes = moves || draft.changes();
             let before = self.marks.all.len();
-            let sheet = draft.finish(&find, &moving, &mut styles, &mut self.marks);
-            let sheet = sheet.map_err(|p| Error::damaged(&p))?;
+            let sheet = draft.finish(&self.book, &mut styles, &mut self.marks);
+            let sheet = sheet.map_err(|p| self.broken(&p))?;
             if changes || self.marks.all.len() > before {
                 files.becomes(&sheet.part, Held::Sheet(self.book.sheets.len()));
             }
@@ -600,6 +595,9 @@ impl Template {
                 let (sheet, drawing, there) = (sheet.part.clone(), drawing.clone(), *there);
                 self.keep_relations(files, &sheet)?;
                 if there {
+                    if self.drawings.contains_key(&key(&drawing)) {
+                        return Err(Error::damaged(&drawing));
+                    }
                     self.keep_relations(files, &drawing)?;
                     self.drawings.insert(key(&drawing), files.read(&drawing)?);
                     files.becomes(&drawing, Held::Drawing);
@@ -608,29 +606,18 @@ impl Template {
             self.book.sheets.push(sheet);
         }
         if styles.changed() {
-            files.put(&part, &styles.tree.written())?;
+            files.put(&part, &styles.written())?;
         }
         book::reckon(&mut workbook);
         let chain = of("calcChain");
         if let Some(chain) = &chain {
-            let name = relations_of(main);
-            let mut tree = tree_of(files.read(&name)?, &name)?;
-            for id in tree.all(0) {
-                let kind = tree.tag(id).text(b"Type").unwrap_or_default();
-                if kind.ends_with("/calcChain") {
-                    tree.remove(id);
-                }
-            }
-            files.put(&name, &tree.written())?;
+            files.without(&relations_of(main), &|t| {
+                t.text(b"Type").is_some_and(|k| k.ends_with("/calcChain"))
+            })?;
             files.taken.insert(key(chain), None);
-            let mut types = tree_of(std::mem::take(&mut self.types), TYPES)?;
-            for id in types.all(0) {
-                let part = types.tag(id).text(b"PartName").unwrap_or_default();
-                if key(&part) == key(chain) {
-                    types.remove(id);
-                }
-            }
-            self.types = types.written();
+            self.types = without(std::mem::take(&mut self.types), TYPES, &|t| {
+                t.text(b"PartName").is_some_and(|p| key(&p) == key(chain))
+            })?;
         }
         let workbook = workbook.written();
         if !moves {
@@ -641,12 +628,7 @@ impl Template {
         let done = self.book.follow(main, Follows::Workbook, None, workbook);
         done.ok_or_else(|| broken(main))?;
         for (part, kind, sheet) in follows {
-            if self
-                .book
-                .followers
-                .iter()
-                .any(|f| key(&f.part) == key(&part))
-            {
+            if self.book.follower(&part).is_some() {
                 continue;
             }
             if !matches!(files.taken.get(&key(&part)), Some(Some(Held::Drawing))) {
@@ -666,24 +648,25 @@ impl Template {
     }
 }
 
-impl Files<'_> {
-    /// The beginning of names no part has: a file that was filled in once may be a template again.
-    fn tag(&self) -> String {
-        let mut n = 0;
-        loop {
-            let tag = format!("filled{n}");
-            let used = format!("/{tag}-");
-            if !self
-                .directory
-                .entries
-                .iter()
-                .any(|e| e.name.contains(&used))
-            {
-                return tag;
-            }
-            n += 1;
+impl Template {
+    /// What to say of a part that could not be taken in.
+    fn broken(&self, part: &str) -> Error {
+        if self.marks.full {
+            Error::TooLarge(Limit::Unpacked)
+        } else {
+            Error::damaged(part)
         }
     }
+}
+
+fn without(bytes: Vec<u8>, part: &str, is: &dyn Fn(Tag<'_>) -> bool) -> Result<Vec<u8>, Error> {
+    let mut tree = tree_of(bytes, part)?;
+    for id in tree.all(0) {
+        if is(tree.tag(id)) {
+            tree.remove(id);
+        }
+    }
+    Ok(tree.written())
 }
 
 pub(crate) fn tree_of(bytes: Vec<u8>, part: &str) -> Result<Tree, Error> {
@@ -721,15 +704,23 @@ impl Link {
     }
 }
 
-/// A picture the filled file has, once however often it is shown.
+/// The pictures the filled file has.
+#[derive(Default)]
 struct Media<'d> {
+    all: Vec<Medium<'d>>,
+    /// Their numbers by where their bytes are in memory, and by what is in them.
+    places: HashMap<(usize, usize), usize>,
+    sums: HashMap<(u32, usize), Vec<usize>>,
+}
+
+/// A picture the filled file has, once however often it is shown.
+struct Medium<'d> {
     bytes: &'d [u8],
-    crc: u32,
     look: Look,
     name: String,
 }
 
-impl Media<'_> {
+impl Medium<'_> {
     fn part(&self, folder: &str) -> String {
         format!(
             "{folder}/media/{}.{}",
@@ -745,9 +736,11 @@ struct Render<'d> {
     tag: String,
     out: Vec<u8>,
     drawings: u32,
-    media: Vec<Media<'d>>,
+    media: Media<'d>,
     /// Pictures the part being written shows.
-    here: Vec<usize>,
+    here: BTreeSet<usize>,
+    /// Bytes gathered for the cell being written.
+    held: usize,
     repeats: u64,
     left: u64,
 }
@@ -759,9 +752,10 @@ impl<'d> Render<'d> {
         })
     }
 
-    fn bad(&self, mark: u32) -> Error {
+    fn bad(&self, mark: u32, scope: &Scope<'_, '_>) -> Error {
         Error::BadData {
             mark: self.marks.shown(mark),
+            rows: scope.rows(),
         }
     }
 
@@ -775,7 +769,7 @@ impl<'d> Render<'d> {
         let there = match (self.marks.get(mark).and_then(|m| m.is.as_deref()), found) {
             (Some(is), Found::Data(Data::Text(text) | Data::Value(text, _))) => text.trim() == is,
             (Some(is), Found::Nothing | Found::Data(Data::None)) => is.is_empty(),
-            (Some(_), _) => return Err(self.bad(mark)),
+            (Some(_), _) => return Err(self.bad(mark, scope)),
             (None, Found::Nothing) => false,
             (None, Found::Data(data)) => data.is_there(),
             (None, Found::Value(value)) => Data::Value("".into(), *value).is_there(),
@@ -783,7 +777,7 @@ impl<'d> Render<'d> {
         match (self.marks.act(mark), found) {
             (Some(Act::Each), Found::Data(Data::List(list))) => Ok((list.len(), Some(list))),
             (Some(Act::Each), Found::Nothing | Found::Data(Data::None)) => Ok((0, None)),
-            (Some(Act::Each), _) => Err(self.bad(mark)),
+            (Some(Act::Each), _) => Err(self.bad(mark, scope)),
             (Some(Act::Unless), _) => Ok((usize::from(!there), None)),
             _ => Ok((usize::from(there), None)),
         }
@@ -813,9 +807,11 @@ impl<'d> Render<'d> {
         room: Size,
     ) -> Result<Option<(String, u32, u32)>, Error> {
         let bytes: &'d [u8] = match self.find(mark, scope) {
-            Found::Nothing | Found::Data(Data::None) => return Ok(None),
+            Found::Nothing => return Ok(None),
             Found::Data(Data::Picture(bytes)) => bytes,
-            Found::Data(_) | Found::Value(_) => return Err(self.bad(mark)),
+            // An empty text holds as little as nothing does.
+            Found::Data(data) if !data.is_there() => return Ok(None),
+            Found::Data(_) | Found::Value(_) => return Err(self.bad(mark, scope)),
         };
         if bytes.is_empty() {
             return Ok(None);
@@ -825,33 +821,35 @@ impl<'d> Render<'d> {
             _ => Size::default(),
         };
         // The same bytes in the same place need not be looked at again.
-        let known = |m: &Media<'_>| std::ptr::eq(m.bytes, bytes);
-        let n = match self.media.iter().position(known) {
-            Some(n) => n,
+        let place = (bytes.as_ptr().addr(), bytes.len());
+        let n = match self.media.places.get(&place) {
+            Some(n) => *n,
             None => {
-                let look = Look::of(bytes).ok_or_else(|| self.bad(mark))?;
-                let crc = crc32fast::hash(bytes);
-                let same = |m: &Media<'_>| m.crc == crc && m.bytes == bytes;
-                match self.media.iter().position(same) {
+                let look = Look::of(bytes).ok_or_else(|| self.bad(mark, scope))?;
+                let sum = (crc32fast::hash(bytes), bytes.len());
+                let Media { all, sums, .. } = &self.media;
+                let same = |n: &&usize| all.get(**n).is_some_and(|m| m.bytes == bytes);
+                let known = sums
+                    .get(&sum)
+                    .and_then(|some| some.iter().find(same))
+                    .copied();
+                let n = match known {
                     Some(n) => n,
                     None => {
                         self.wrote(bytes.len())?;
-                        let name = format!("{}-{}", self.tag, self.media.len() + 1);
-                        self.media.push(Media {
-                            bytes,
-                            crc,
-                            look,
-                            name,
-                        });
-                        self.media.len() - 1
+                        let n = self.media.all.len();
+                        let name = format!("{}-{}", self.tag, n + 1);
+                        self.media.all.push(Medium { bytes, look, name });
+                        self.media.sums.entry(sum).or_default().push(n);
+                        n
                     }
-                }
+                };
+                self.media.places.insert(place, n);
+                n
             }
         };
-        if !self.here.contains(&n) {
-            self.here.push(n);
-        }
-        let Some(media) = self.media.get(n) else {
+        self.here.insert(n);
+        let Some(media) = self.media.all.get(n) else {
             return Ok(None);
         };
         let (width, height) = media.look.fit(asked, room);
@@ -862,7 +860,7 @@ impl<'d> Render<'d> {
     fn links(&mut self) -> Vec<Link> {
         std::mem::take(&mut self.here)
             .into_iter()
-            .filter_map(|n| self.media.get(n))
+            .filter_map(|n| self.media.all.get(n))
             .map(|m| Link {
                 id: m.name.clone(),
                 kind: "image",

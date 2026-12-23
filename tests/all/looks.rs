@@ -283,7 +283,7 @@ fn one_of_everything() {
     let file = everything();
     let sheet = part(&file, "xl/worksheets/sheet1.xml");
     assert!(
-        sheet.contains("<f>SUBTOTAL(109,D5:D10)</f><v>1851.75</v>"),
+        sheet.contains("<f>SUBTOTAL(9,D5:D10)</f><v>1851.75</v>"),
         "{sheet}"
     );
     if let Ok(folder) = std::env::var("OFFICE_SAMPLES") {

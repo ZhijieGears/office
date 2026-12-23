@@ -21,6 +21,12 @@ pub(crate) struct Lines<W> {
 
 impl<W: Write> Lines<W> {
     pub fn new(mut out: W, options: &CsvOptions) -> Result<Self, Error> {
+        if !between(options.delimiter) {
+            return Err(Error::BadOption("delimiter"));
+        }
+        if !matches!(options.decimal, b'.' | b',') {
+            return Err(Error::BadOption("decimal"));
+        }
         let encoding = Encoding::for_label(options.encoding.as_bytes())
             // Those cannot be written by the Encoding Standard.
             .filter(|e| *e != UTF_16LE && *e != UTF_16BE)
@@ -171,11 +177,9 @@ impl<W: Write> Lines<W> {
 
     fn words(&mut self, text: &str, guard: bool) {
         let bytes = text.as_bytes();
+        // Spreadsheets drop control characters, and see what is behind them.
         let begins = |c: char| {
-            matches!(
-                c,
-                '=' | '+' | '-' | '@' | '\t' | '\r' | '\n' | '＝' | '＋' | '－' | '＠'
-            )
+            c.is_control() || matches!(c, '=' | '+' | '-' | '@' | '＝' | '＋' | '－' | '＠')
         };
         // Nearly all texts begin with a letter or a digit.
         let first = bytes.first().copied().unwrap_or(b'a');
@@ -222,7 +226,7 @@ impl<W: Write> Lines<W> {
         bytes.iter().any(|b| {
             // Where the file is taken apart at something else, no new cell may begin with a formula.
             let apart = self.options.guard && matches!(before, b',' | b';' | b'\t');
-            let formula = apart && matches!(b, b'=' | b'+' | b'-' | b'@');
+            let formula = apart && matches!(b, b'=' | b'+' | b'-' | b'@' | 0..0x20);
             before = *b;
             formula || matches!(b, b'"' | b'\n' | b'\r') || *b == self.options.delimiter
         })
@@ -264,6 +268,13 @@ impl<W: Write> Lines<W> {
         self.out.flush()?;
         Ok(self.out)
     }
+}
+
+/// Whether a character can stand between the columns of a CSV file: not one that a cell or its quotes are made of.
+pub(crate) fn between(c: u8) -> bool {
+    c.is_ascii()
+        && !c.is_ascii_alphanumeric()
+        && !matches!(c, 0 | b'"' | b'\r' | b'\n' | b'-' | b'+' | b'.')
 }
 
 /// The column that is being written behind this much of a row.

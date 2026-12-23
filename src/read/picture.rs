@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use super::book::{Book, letters};
 use crate::error::{Error, Limit};
-use crate::package::{self, Relation};
+use crate::package;
 use crate::picture::Look;
 use crate::scan::Token;
+use crate::xml::Whose;
 use crate::xml::digits;
 
 /// A picture in a sheet.
@@ -76,11 +77,6 @@ struct Named {
     id: String,
 }
 
-fn target<'r>(relations: &'r [Relation], id: &str) -> Option<&'r str> {
-    let found = relations.iter().find(|r| r.id == id && !r.outside);
-    found.map(|r| r.target.as_str())
-}
-
 /// All pictures of a part with drawings. What has no cell stands at the first.
 fn named<R: Read + Seek>(book: &mut Book<R>, part: &str) -> Result<Vec<Named>, Error> {
     let mut all = Vec::new();
@@ -88,7 +84,7 @@ fn named<R: Read + Seek>(book: &mut Book<R>, part: &str) -> Result<Vec<Named>, E
         return Ok(all);
     };
     let scan = &mut book.scan;
-    scan.open(entry)?;
+    scan.open(entry, Whose::Office)?;
     let (mut row, mut column) = (0, 0);
     let mut name = String::new();
     let mut from = false;
@@ -148,13 +144,10 @@ pub(super) fn pictures<R: Read + Seek>(
     let mut all = Vec::new();
     let sheet = book.part().to_owned();
     let relations = package::relations(&mut book.scan, &book.directory, &sheet)?;
-    for drawing in relations
-        .iter()
-        .filter(|r| r.kind == "drawing" && !r.outside)
-    {
-        let related = package::relations(&mut book.scan, &book.directory, &drawing.target)?;
-        for one in named(book, &drawing.target)? {
-            if let Some(part) = target(&related, &one.id) {
+    for drawing in relations.of("drawing") {
+        let related = package::relations(&mut book.scan, &book.directory, drawing)?;
+        for one in named(book, drawing)? {
+            if let Some(part) = related.part(&one.id) {
                 all.extend(media.picture(book, part, (one.row, one.column), one.name)?);
             }
         }
@@ -193,7 +186,7 @@ fn within<R: Read + Seek>(book: &mut Book<R>, sheet: &str) -> Result<Vec<(Cell, 
         return Ok(all);
     };
     let scan = &mut book.scan;
-    scan.open(entry)?;
+    scan.open(entry, Whose::Same)?;
     let (mut row, mut next) = (0, 0);
     let mut formula = false;
     loop {
@@ -249,7 +242,7 @@ fn cells<R: Read + Seek>(book: &mut Book<R>) -> Result<HashMap<String, (String, 
         return Ok(all);
     };
     let scan = &mut book.scan;
-    scan.open(entry)?;
+    scan.open(entry, Whose::Office)?;
     let (mut name, mut said) = (String::new(), String::new());
     loop {
         match scan.next()? {
@@ -262,7 +255,7 @@ fn cells<R: Read + Seek>(book: &mut Book<R>) -> Result<HashMap<String, (String, 
                     }
                     b"blip" if !tag.closes() => {
                         let id = tag.text(b"embed").unwrap_or_default();
-                        if let Some(part) = target(&relations, &id) {
+                        if let Some(part) = relations.part(&id) {
                             all.insert(name.clone(), (part.to_owned(), said.clone()));
                         }
                     }
@@ -301,7 +294,8 @@ fn rich<R: Read + Seek>(book: &mut Book<R>) -> Result<HashMap<u32, String>, Erro
             return Ok(found);
         };
         let scan = &mut book.scan;
-        scan.open(entry)?;
+        // What is wanted of them is put in for newer versions.
+        scan.open(entry, Whose::All)?;
         loop {
             match scan.next()? {
                 Token::Tag => {
@@ -384,7 +378,7 @@ fn rich<R: Read + Seek>(book: &mut Book<R>) -> Result<HashMap<u32, String>, Erro
             .get(cell as usize)
             .and_then(|v| rich.get(*v as usize).copied().flatten())
             .and_then(|r| ids.get(r as usize))
-            .and_then(|t| target(&relations, t.text.as_deref()?));
+            .and_then(|t| relations.part(t.text.as_deref()?));
         if let Some(part) = found {
             all.insert(n, part.to_owned());
         }
