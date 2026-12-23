@@ -87,13 +87,15 @@ impl<R: Read + Seek> Book<R> {
     fn names(&mut self, main: &str) -> Result<Vec<(String, String, bool)>, Error> {
         let entry = self.directory.find(main);
         self.scan.open(entry.ok_or_else(|| Error::damaged(main))?)?;
+        let mut said = false;
         let mut all = Vec::new();
         loop {
             match self.scan.next()? {
                 Token::Tag => {
                     let tag = self.scan.tag();
                     match tag.local() {
-                        b"workbookPr" if !tag.closes() => {
+                        // There may be another further down, among what other programs add.
+                        b"workbookPr" if !tag.closes() && !std::mem::replace(&mut said, true) => {
                             self.common.shared.from_1904 = tag.yes(b"date1904", false);
                         }
                         b"sheet" if !tag.closes() => {
@@ -360,6 +362,7 @@ impl<R: Read + Seek> Book<R> {
             return Err(self.scan.stream.damaged());
         }
         let mut wanted = Wanted::Nothing;
+        let mut inline = false;
         let mut formula = None;
         loop {
             if plain {
@@ -369,6 +372,12 @@ impl<R: Read + Seek> Book<R> {
                 Token::Tag => {
                     let tag = self.scan.tag();
                     match (tag.local(), tag.closes()) {
+                        // A text of its own counts, not what stands beside it for old programs.
+                        (b"is", false) => {
+                            self.value.clear();
+                            inline = true;
+                        }
+                        (b"v", false) if inline => {}
                         (b"v" | b"t", false) if !tag.empty() => wanted = Wanted::Value,
                         (b"f", false) if self.formulas => {
                             let shared = tag.get(b"t") == Some(b"shared");

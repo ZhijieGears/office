@@ -142,7 +142,7 @@ impl<R: Read + Seek> Binary<R> {
         book.records(&main, |book, kind, bytes| {
             match kind {
                 record::PROPERTIES => {
-                    book.common.shared.from_1904 = bytes.first()? & 1 != 0;
+                    book.common.shared.from_1904 = bytes.first().is_some_and(|b| b & 1 != 0);
                 }
                 record::SHEET => {
                     let hidden = u32_at(bytes, 0)? != 0;

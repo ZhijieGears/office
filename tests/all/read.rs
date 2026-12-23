@@ -394,3 +394,9 @@ fn pictures_of_wps_office_are_found() {
     );
     assert_eq!(*all[0].bytes, picture);
 }
+
+#[test]
+fn a_text_of_its_own_counts_before_the_value_beside_it() {
+    let row = r#"<row><c t="inlineStr"><v>1.0</v><is><r><t>1.</t></r><r><t>01</t></r></is></c><c t="inlineStr"><is><t>a</t></is><v>b</v></c></row>"#;
+    assert_eq!(read(book(row, ""), &bare()).unwrap(), ["1: '1.01 | 'a"]);
+}
