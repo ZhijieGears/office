@@ -236,6 +236,6 @@ fn a_bare_workbook_gets_what_it_lacks() {
     assert_eq!(read(after.clone(), &bare()).unwrap(), ["1: 1 | 2026-01-02"]);
     let types = part(&after, "[Content_Types].xml");
     assert!(types.contains("Extension=\"rels\"") && types.contains("Extension=\"vml\""));
-    assert!(part(&after, "xl/edited0-styles.xml").contains("FFFF0000"));
-    assert!(part(&after, "xl/_rels/workbook.xml.rels").contains("/xl/edited0-styles.xml"));
+    assert!(part(&after, "xl/styles.xml").contains("FFFF0000"));
+    assert!(part(&after, "xl/_rels/workbook.xml.rels").contains("/xl/styles.xml"));
 }

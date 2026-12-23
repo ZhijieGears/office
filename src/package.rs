@@ -4,7 +4,7 @@ use std::io::{Read, Seek};
 
 use crate::error::Error;
 use crate::scan::{Scan, Token};
-use crate::tree::{Tree, What};
+use crate::tree::{Piece, Tree, Walk, What, tag};
 use crate::zip::{Directory, key};
 
 /// A line from one part to another.
@@ -145,6 +145,25 @@ pub(crate) fn main_part<R: Read + Seek>(
         .into_iter()
         .find(|r| r.kind == "officeDocument" && !r.outside);
     Ok(main.map(|r| r.target))
+}
+
+/// Whether the types say what parts are whose names end so.
+pub(crate) fn knows(types: &[u8], end: &str) -> bool {
+    let mut walk = Walk::default();
+    while let Some(piece) = walk.next(types) {
+        match piece {
+            Piece::Tag(span) => {
+                let tag = tag(types, span);
+                let same = |e: String| e.eq_ignore_ascii_case(end);
+                if tag.local() == b"Default" && tag.text(b"Extension").is_some_and(same) {
+                    return true;
+                }
+            }
+            Piece::End => break,
+            Piece::Text(_) | Piece::Raw(_) | Piece::Other(_) => {}
+        }
+    }
+    false
 }
 
 /// Puts lines before the end of a part that lists things.

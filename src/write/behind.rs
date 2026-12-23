@@ -112,6 +112,8 @@ pub(crate) struct Range<'r> {
     pub rows: (u32, u32),
     /// Whether what stands at the axis is numbers or days.
     pub numbers: bool,
+    /// How numbers are shown at the axis with the labels, and at the other.
+    pub formats: [String; 2],
     /// The names of the columns, for those that have none in the sheet.
     pub named: bool,
 }
@@ -212,6 +214,11 @@ pub(crate) fn chart(chart: &Chart, range: &Range<'_>) -> Vec<u8> {
             "<c:pieChart><c:varyColors val=\"1\"/>{series}<c:firstSliceAng val=\"0\"/></c:pieChart>"
         ),
     };
+    let [labels, values] = range.formats.each_ref().map(|format| {
+        let mut out = Vec::new();
+        escape(if format.is_empty() { "General" } else { format }, &mut out);
+        String::from_utf8(out).unwrap_or_default()
+    });
     let axis = if kind == ChartKind::Pie {
         String::new()
     } else {
@@ -227,8 +234,8 @@ pub(crate) fn chart(chart: &Chart, range: &Range<'_>) -> Vec<u8> {
             "between"
         };
         format!(
-            "<c:catAx><c:axId val=\"1001\"/><c:scaling><c:orientation val=\"{way}\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"{side}\"/><c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"low\"/><c:crossAx val=\"1002\"/><c:crosses val=\"autoZero\"/><c:auto val=\"0\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/><c:noMultiLvlLbl val=\"0\"/></c:catAx>\
-             <c:valAx><c:axId val=\"1002\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"{foot}\"/><c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"D9D9D9\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode=\"General\" sourceLinked=\"1\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"1001\"/><c:crosses val=\"{cross}\"/><c:crossBetween val=\"{between}\"/></c:valAx>"
+            "<c:catAx><c:axId val=\"1001\"/><c:scaling><c:orientation val=\"{way}\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"{side}\"/><c:numFmt formatCode=\"{labels}\" sourceLinked=\"0\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"low\"/><c:crossAx val=\"1002\"/><c:crosses val=\"autoZero\"/><c:auto val=\"0\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/><c:noMultiLvlLbl val=\"0\"/></c:catAx>\
+             <c:valAx><c:axId val=\"1002\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"{foot}\"/><c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"D9D9D9\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode=\"{values}\" sourceLinked=\"0\"/><c:majorTickMark val=\"none\"/><c:minorTickMark val=\"none\"/><c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"1001\"/><c:crosses val=\"{cross}\"/><c:crossBetween val=\"{between}\"/></c:valAx>"
         )
     };
     let mut out = format!(

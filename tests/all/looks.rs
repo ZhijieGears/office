@@ -521,6 +521,7 @@ fn every_kind_of_chart_is_drawn() {
     let file = w.finish().unwrap();
     assert!(part(&file, "xl/charts/chart3.xml").contains("<c:barDir val=\"bar\"/>"));
     assert!(part(&file, "xl/charts/chart1.xml").contains("<c:cat><c:numRef><c:f>'All'!$A$2:$A$6"));
+    assert!(part(&file, "xl/charts/chart1.xml").contains("formatCode=\"yyyy-mm-dd\""));
     if let Ok(folder) = std::env::var("OFFICE_SAMPLES") {
         std::fs::write(format!("{folder}/charts.xlsx"), &file).unwrap();
     }

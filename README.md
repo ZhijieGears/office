@@ -510,7 +510,14 @@ Measured on one core of a laptop (Intel Core i5-12450H, 100000 rows of 10 column
 
 ## What was tried
 
-TRIED
+- **Written workbooks**: Microsoft's own validator (Open XML SDK 3, for Microsoft 365) finds nothing wrong in files with one of everything; openpyxl and LibreOffice 26.2.6 read what was written, and the pages LibreOffice makes of them were looked at.
+- **Read workbooks**: the test files of Apache POI and calamine, cell by cell with their formulas and merged cells: 334 `.xlsx` and `.xlsm` against openpyxl (1.1 million cells; what differs are times without a day and one external link), 391 `.xls` against xlrd (757,000 cells, all but one the same, a number that is none), `.xlsb` and 73 `.ods` against LibreOffice.
+- **CSV**: 29 files in 25 encodings against Python; what stands between the columns of 97 real files (the survey of the Pollock benchmark): 95 as said there, clevercsv 96, DuckDB 93.
+- **Changed workbooks**: 339 of the files of POI, five cells each, a note and a look: the validator finds nothing new but where the file was broken before, and openpyxl finds all else as it was.
+- **Text**: 120 Word files against mammoth and LibreOffice, 87 presentations against python-pptx: no word is missing that they find, but in text that was deleted.
+- **Passwords**: what is locked here msoffcrypto-tool opens and finds whole, and the other way round; what says how a file is locked is byte for byte what Office writes.
+- **Templates**: filled in and looked at with LibreOffice, read with openpyxl and python-docx.
+- **Broken files**: 710,000 spoilt ones made of 1,000 real ones, through everything here: no panic, 0.12 s at most. Files made to swell, sectors and references in a circle, entities, elements 300 deep: refused.
 
 **Never tried**: Microsoft Office itself, on any system, WPS Office and Google Sheets; Windows, macOS and `aarch64`; how a screen reader finds its way in what is written; `.xls` with letters of East Asia before Excel 97; OpenDocument sheets by other programs than LibreOffice.
 

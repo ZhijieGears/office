@@ -369,14 +369,11 @@ impl Template {
         for media in &render.media {
             let end = media.look.format.extension();
             let line = format!("<Default Extension=\"{end}\" ContentType=\"image/{end}\"/>");
-            let there = format!("extension=\"{end}\"");
-            let known = String::from_utf8_lossy(&self.types).to_ascii_lowercase();
-            if !types.contains(&line) && !known.contains(&there) {
+            if !types.contains(&line) && !package::knows(&self.types, end) {
                 types.push(line);
             }
         }
-        let known = String::from_utf8_lossy(&self.types).to_ascii_lowercase();
-        if !known.contains("extension=\"rels\"") {
+        if !package::knows(&self.types, "rels") {
             types.push(package::RELATIONS.to_owned());
         }
         zip.part(TYPES, &package::add(Some(&self.types), &types, String::new))?;

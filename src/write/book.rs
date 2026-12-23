@@ -1227,7 +1227,15 @@ impl<W: Write> Book<W> {
                     .iter()
                     .any(|(s, _)| matches!(s, Sort::Text | Sort::Link))
             });
+            let local = self.options.local_dates;
+            let format = |column: usize| {
+                let place = open.places.get(column)?;
+                let (sort, _) = place.looks.first()?;
+                look(&place.column, *sort, local).format
+            };
+            let values = chart.values.first().copied().unwrap_or(0);
             let range = Range {
+                formats: [chart.labels, values].map(|c| format(c).unwrap_or_default()),
                 sheet: &open.options.name,
                 head,
                 rows: (head + 1, end.max(head + 1)),

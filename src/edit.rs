@@ -270,6 +270,7 @@ impl Edit {
             let found = self.relations.iter().find(|r| r.kind == kind && !r.outside);
             found.map(|r| r.target.clone())
         };
+        let changed = self.sheets.iter().any(|s| !s.changes.is_empty());
         // Names that no part has yet.
         let tag = self.tag();
         let styles_part = of("styles").filter(|p| self.directory.find(p).is_some());
@@ -282,10 +283,9 @@ impl Edit {
             None => None,
         };
         // Programs that care for no looks write none.
-        if styles.is_none() {
-            styles = Styles::new(LOOKS.to_vec());
+        if styles.is_none() && changed {
+            styles = Styles::new(self.plain_looks()?);
         }
-        let changed = self.sheets.iter().any(|s| !s.changes.is_empty());
         for (n, sheet) in self.sheets.iter().enumerate() {
             let Some(bytes) = &sheet.bytes else {
                 continue;
@@ -311,7 +311,13 @@ impl Edit {
         let mut relations = self.whole(&relations_part)?;
         if let Some(styles) = styles.filter(Styles::changed) {
             let part = styles_part.unwrap_or_else(|| {
-                let part = format!("xl/{tag}-styles.xml");
+                // Some programs look for it by this name only.
+                let usual = "xl/styles.xml".to_owned();
+                let part = if self.directory.find(&usual).is_some() {
+                    format!("xl/{tag}-styles.xml")
+                } else {
+                    usual
+                };
                 types.push(format!("<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"));
                 let line = format!("<Relationship Id=\"{tag}s\" Type=\"{OFFICE}/styles\" Target=\"/{part}\"/>");
                 relations = package::add(Some(&relations), &[line], String::new);
@@ -345,10 +351,9 @@ impl Edit {
             }
         }
         new.put(&relations_part, relations);
-        let lower = String::from_utf8_lossy(&listed).to_ascii_lowercase();
         types.push(package::RELATIONS.to_owned());
         for end in ["vml", "rels"] {
-            if lower.contains(&format!("extension=\"{end}\"")) {
+            if package::knows(&listed, end) {
                 types.retain(|t| !t.contains(&format!("Extension=\"{end}\"")));
             }
         }
@@ -377,6 +382,22 @@ impl Edit {
             zip.packed(&name, &pack(&bytes)?)?;
         }
         zip.finish()
+    }
+
+    /// Looks for a workbook that has none: as many as its cells ask for, all the same.
+    fn plain_looks(&self) -> Result<Vec<u8>, Error> {
+        let mut most = 0;
+        for sheet in &self.sheets {
+            let bytes = self.whole(&sheet.part)?;
+            for at in memchr::memmem::find_iter(&bytes, b" s=\"") {
+                let rest = bytes.get(at + 4..).unwrap_or_default();
+                let end = rest.iter().take(6).position(|b| *b == b'"').unwrap_or(0);
+                most = most.max(rest.get(..end).and_then(digits).unwrap_or(0));
+            }
+        }
+        let look = "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>";
+        let looks = look.repeat(most.min(64_000) as usize + 1);
+        Ok(format!("{LOOKS}{looks}</cellXfs></styleSheet>").into_bytes())
     }
 
     fn tag(&self) -> String {
@@ -490,9 +511,9 @@ impl New {
 }
 
 /// The least a workbook says of looks, for one that says nothing.
-const LOOKS: &[u8] = b"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font></fonts>\
+const LOOKS: &str = "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font></fonts>\
 <fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>\
-<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs></styleSheet>";
+<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs>";
 
 /// What a sheet has behind the boxes of its notes (ISO/IEC 29500-1 18.3.1.99).
 const BEHIND: [&[u8]; 8] = [
